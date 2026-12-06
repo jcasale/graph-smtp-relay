@@ -1,0 +1,95 @@
+﻿name: Unit Tests
+
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_GENERATE_ASPNET_CERTIFICATE: false
+  DOTNET_NOLOGO: true
+
+jobs:
+  unit-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+      contents: read
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        id: setup-dotnet
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Setup report generator
+        run: dotnet tool install -g dotnet-reportgenerator-globaltool
+
+      - name: Run tests
+        run: |
+          dotnet test \
+            --configuration Release \
+            --output Detailed \
+            --diagnostic \
+            --diagnostic-output-directory ./diagnostics \
+            --config-file ./testconfig.json \
+            --coverage
+
+      - name: Upload test result artifacts
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-results-${{ matrix.os }}
+          path: |
+            ${{ github.workspace }}/**/diagnostics/**/*
+            ${{ github.workspace }}/**/TestResults/**/*
+          if-no-files-found: error
+
+      - name: Run report generator
+        if: always()
+        run: |
+          reportgenerator \
+            -reports:'**/*.cobertura.xml' \
+            -targetdir:'${{ github.workspace }}/coveragereport' \
+            -reporttypes:'HtmlInline;MarkdownSummaryGithub' \
+            -title:'Code Coverage' \
+            -tag:${{ github.run_number }}_${{ github.run_id }}
+
+      - name: Upload coverage report artifacts
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-report-${{ matrix.os }}
+          path: ${{ github.workspace }}/coveragereport/**/*
+          if-no-files-found: error
+
+      - name: Add coverage pr comment
+        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest'
+        run: gh pr comment $PR_NUMBER --edit-last --create-if-none --body-file coveragereport/SummaryGithub.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.number }}
+
+      - name: Publish coverage in build summary
+        run: |
+          echo "## Coverage (${{ matrix.os }})" >> "$GITHUB_STEP_SUMMARY"
+          cat coveragereport/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"

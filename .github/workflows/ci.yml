@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_GENERATE_ASPNET_CERTIFICATE: false
+  DOTNET_NOLOGO: true
+  REGISTRY: ghcr.io
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Run tests
+        run: dotnet test --configuration Release --output Detailed
+
+      - name: Publish project
+        run: |
+          dotnet publish ./src/GraphSmtpRelay/GraphSmtpRelay.csproj \
+            --configuration Release \
+            --output ./publish \
+            --runtime linux-x64 \
+            --no-self-contained
+
+      - name: Set image metadata
+        run: |
+          {
+            echo "IMAGE_NAME=${REGISTRY}/${GITHUB_REPOSITORY,,}"
+            echo "IMAGE_VERSION=${GITHUB_REF_NAME}"
+            echo "IMAGE_CREATED=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          } |tee -a "$GITHUB_ENV"
+
+      - name: Build image
+        run: |
+          podman build \
+            --format oci \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.version=${IMAGE_VERSION}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.created=${IMAGE_CREATED}" \
+            --platform linux/amd64 \
+            --tag "${IMAGE_NAME}:${IMAGE_VERSION}" \
+            --file Containerfile .
+
+      - name: Authenticate to registry
+        id: login
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" |podman login "$REGISTRY" \
+            --compat-auth-file "$HOME/.docker/config.json" \
+            --username "$GITHUB_ACTOR" \
+            --password-stdin
+
+      - name: Publish image
+        id: push
+        run: |
+          podman push \
+            --digestfile "$RUNNER_TEMP/image.digest" \
+            "${IMAGE_NAME}:${IMAGE_VERSION}"
+
+          echo "digest=$(cat "$RUNNER_TEMP/image.digest")" |tee -a "$GITHUB_OUTPUT"
+
+      - name: Generate artifact attestation
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Publish latest tag
+        env:
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          skopeo copy \
+            --preserve-digests \
+            "docker://${IMAGE_NAME}@${IMAGE_DIGEST}" \
+            "docker://${IMAGE_NAME}:latest"
+
+      - name: Logout from registry
+        if: ${{ always() && steps.login.outcome == 'success' }}
+        run: |
+          podman logout \
+            --compat-auth-file "$HOME/.docker/config.json" \
+            "$REGISTRY"

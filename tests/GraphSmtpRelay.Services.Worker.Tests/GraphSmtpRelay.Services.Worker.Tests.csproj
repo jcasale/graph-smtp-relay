@@ -1,0 +1,25 @@
+<Project Sdk="MSTest.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>GraphSmtpRelay.Services.Worker.Tests</AssemblyName>
+    <RootNamespace>GraphSmtpRelay.Services.Worker.Tests</RootNamespace>
+    <AnalysisLevel>preview-all</AnalysisLevel>
+    <MSTestAnalysisMode>all</MSTestAnalysisMode>
+    <MSTestParallelizeScope>MethodLevel</MSTestParallelizeScope>
+    <MSTestParallelizeWorkers>0</MSTestParallelizeWorkers>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Moq" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\GraphSmtpRelay\GraphSmtpRelay.csproj" />
+    <ProjectReference Include="..\Common\Common.csproj" />
+  </ItemGroup>
+
+</Project>

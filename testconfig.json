@@ -1,0 +1,21 @@
+﻿{
+  "codeCoverage": {
+    "Configuration": {
+      "Format": "cobertura",
+      "IncludeTestAssembly": false,
+      "CodeCoverage": {
+        "EnableDynamicNativeInstrumentation": false,
+        "EnableStaticNativeInstrumentation": false,
+        "Functions": {
+          "Include": [
+            "^GraphSmtpRelay\\..*"
+          ],
+          "Exclude": [
+            ".*<.*>b__.*",
+            "^GraphSmtpRelay\\..*Tests.*"
+          ]
+        }
+      }
+    }
+  }
+}

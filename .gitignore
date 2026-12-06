@@ -1,0 +1,8 @@
+.idea/
+.vs/
+.vscode/
+**/TestResults/
+**/bin/
+**/obj/
+*.DotSettings
+*.user

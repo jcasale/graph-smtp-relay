@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path=".editorconfig" />
+    <File Path=".runsettings" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/GraphSmtpRelay/GraphSmtpRelay.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Common/Common.csproj" />
+    <Project Path="tests/GraphSmtpRelay.Configuration.Tests/GraphSmtpRelay.Configuration.Tests.csproj" />
+    <Project Path="tests/GraphSmtpRelay.Services.Worker.Extensions.Tests/GraphSmtpRelay.Services.Worker.Extensions.Tests.csproj" />
+    <Project Path="tests/GraphSmtpRelay.Services.Worker.Tests/GraphSmtpRelay.Services.Worker.Tests.csproj" />
+  </Folder>
+</Solution>
