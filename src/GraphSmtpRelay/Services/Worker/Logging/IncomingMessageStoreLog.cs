@@ -13,7 +13,7 @@ internal static partial class IncomingMessageStoreLog
     /// <param name="messageId">The identifier of the message.</param>
     /// <param name="sender">The address of the sender.</param>
     /// <param name="statusCode">The HTTP status code of the failure response.</param>
-    [LoggerMessage(EventId = EventIds.GraphFailedWithoutErrorBody, Level = LogLevel.Warning, Message = "Microsoft Graph failed message {MessageId} from {Sender} with status {StatusCode} and no error body.")]
+    [LoggerMessage(EventId = EventIds.GraphFailedWithoutErrorBody, Level = LogLevels.GraphFailedWithoutErrorBody, Message = "Microsoft Graph failed message {MessageId} from {Sender} with status {StatusCode} and no error body.")]
     internal static partial void LogGraphFailedWithoutErrorBody(ILogger logger, Exception exception, string? messageId, string sender, int statusCode);
 
     /// <summary>
@@ -25,7 +25,7 @@ internal static partial class IncomingMessageStoreLog
     /// <param name="sender">The address of the sender.</param>
     /// <param name="statusCode">The HTTP status code returned by Microsoft Graph.</param>
     /// <param name="errorCode">The error code returned by Microsoft Graph.</param>
-    [LoggerMessage(EventId = EventIds.GraphRejected, Level = LogLevel.Warning, Message = "Microsoft Graph rejected message {MessageId} from {Sender} with status {StatusCode} and error {ErrorCode}.")]
+    [LoggerMessage(EventId = EventIds.GraphRejected, Level = LogLevels.GraphRejected, Message = "Microsoft Graph rejected message {MessageId} from {Sender} with status {StatusCode} and error {ErrorCode}.")]
     internal static partial void LogGraphRejected(ILogger logger, Exception exception, string? messageId, string sender, int statusCode, string? errorCode);
 
     /// <summary>
@@ -34,7 +34,7 @@ internal static partial class IncomingMessageStoreLog
     /// <param name="logger">The logger to write to.</param>
     /// <param name="exception">The exception raised while parsing the message.</param>
     /// <param name="sessionId">The session identifier.</param>
-    [LoggerMessage(EventId = EventIds.InvalidMimeMessage, Level = LogLevel.Warning, Message = "Session {SessionId} sent a message that is not a valid MIME message.")]
+    [LoggerMessage(EventId = EventIds.InvalidMimeMessage, Level = LogLevels.InvalidMimeMessage, Message = "Session {SessionId} sent a message that is not a valid MIME message.")]
     internal static partial void LogInvalidMimeMessage(ILogger logger, Exception exception, Guid sessionId);
 
     /// <summary>
@@ -43,7 +43,7 @@ internal static partial class IncomingMessageStoreLog
     /// <param name="logger">The logger to write to.</param>
     /// <param name="messageId">The identifier of the message.</param>
     /// <param name="sender">The address of the sender.</param>
-    [LoggerMessage(EventId = EventIds.MessageRelayed, Level = LogLevel.Information, Message = "Microsoft Graph accepted message {MessageId} from {Sender}.")]
+    [LoggerMessage(EventId = EventIds.MessageRelayed, Level = LogLevels.MessageRelayed, Message = "Microsoft Graph accepted message {MessageId} from {Sender}.")]
     internal static partial void LogMessageRelayed(ILogger logger, string? messageId, string sender);
 
     /// <summary>
@@ -51,7 +51,7 @@ internal static partial class IncomingMessageStoreLog
     /// </summary>
     /// <param name="logger">The logger to write to.</param>
     /// <param name="sessionId">The session identifier.</param>
-    [LoggerMessage(EventId = EventIds.NullReversePath, Level = LogLevel.Warning, Message = "Session {SessionId} sent a message with a null reverse-path.")]
+    [LoggerMessage(EventId = EventIds.NullReversePath, Level = LogLevels.NullReversePath, Message = "Session {SessionId} sent a message with a null reverse-path.")]
     internal static partial void LogNullReversePath(ILogger logger, Guid sessionId);
 
     /// <summary>
@@ -61,7 +61,7 @@ internal static partial class IncomingMessageStoreLog
     /// <param name="exception">The exception raised while relaying the message.</param>
     /// <param name="messageId">The identifier of the message.</param>
     /// <param name="sender">The address of the sender.</param>
-    [LoggerMessage(EventId = EventIds.RelayFailed, Level = LogLevel.Warning, Message = "Relaying message {MessageId} from {Sender} through Microsoft Graph failed.")]
+    [LoggerMessage(EventId = EventIds.RelayFailed, Level = LogLevels.RelayFailed, Message = "Relaying message {MessageId} from {Sender} through Microsoft Graph failed.")]
     internal static partial void LogRelayFailed(ILogger logger, Exception exception, string? messageId, string sender);
 
     /// <summary>
@@ -71,7 +71,7 @@ internal static partial class IncomingMessageStoreLog
     /// <param name="exception">The unexpected exception raised while relaying the message.</param>
     /// <param name="messageId">The identifier of the message.</param>
     /// <param name="sender">The address of the sender.</param>
-    [LoggerMessage(EventId = EventIds.RelayFailedUnexpectedly, Level = LogLevel.Error, Message = "Relaying message {MessageId} from {Sender} through Microsoft Graph failed unexpectedly.")]
+    [LoggerMessage(EventId = EventIds.RelayFailedUnexpectedly, Level = LogLevels.RelayFailedUnexpectedly, Message = "Relaying message {MessageId} from {Sender} through Microsoft Graph failed unexpectedly.")]
     internal static partial void LogRelayFailedUnexpectedly(ILogger logger, Exception exception, string? messageId, string sender);
 
     /// <summary>
@@ -113,5 +113,46 @@ internal static partial class IncomingMessageStoreLog
         /// The event identifier for <see cref="LogRelayFailedUnexpectedly"/>.
         /// </summary>
         internal const int RelayFailedUnexpectedly = 1106;
+    }
+
+    /// <summary>
+    /// Represents the log levels of the <see cref="IncomingMessageStoreLog"/> class, sorted by event identifier.
+    /// </summary>
+    internal static class LogLevels
+    {
+        /// <summary>
+        /// The log level for <see cref="LogNullReversePath"/>.
+        /// </summary>
+        internal const LogLevel NullReversePath = LogLevel.Warning;
+
+        /// <summary>
+        /// The log level for <see cref="LogInvalidMimeMessage"/>.
+        /// </summary>
+        internal const LogLevel InvalidMimeMessage = LogLevel.Warning;
+
+        /// <summary>
+        /// The log level for <see cref="LogMessageRelayed"/>.
+        /// </summary>
+        internal const LogLevel MessageRelayed = LogLevel.Information;
+
+        /// <summary>
+        /// The log level for <see cref="LogGraphRejected"/>.
+        /// </summary>
+        internal const LogLevel GraphRejected = LogLevel.Warning;
+
+        /// <summary>
+        /// The log level for <see cref="LogGraphFailedWithoutErrorBody"/>.
+        /// </summary>
+        internal const LogLevel GraphFailedWithoutErrorBody = LogLevel.Warning;
+
+        /// <summary>
+        /// The log level for <see cref="LogRelayFailed"/>.
+        /// </summary>
+        internal const LogLevel RelayFailed = LogLevel.Warning;
+
+        /// <summary>
+        /// The log level for <see cref="LogRelayFailedUnexpectedly"/>.
+        /// </summary>
+        internal const LogLevel RelayFailedUnexpectedly = LogLevel.Error;
     }
 }
