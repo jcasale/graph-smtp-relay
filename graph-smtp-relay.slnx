@@ -10,6 +10,7 @@
     <Project Path="src/GraphSmtpRelay/GraphSmtpRelay.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <File Path="tests/.editorconfig" />
     <Project Path="tests/Common/Common.csproj" />
     <Project Path="tests/GraphSmtpRelay.Configuration.Tests/GraphSmtpRelay.Configuration.Tests.csproj" />
     <Project Path="tests/GraphSmtpRelay.Services.Worker.Extensions.Tests/GraphSmtpRelay.Services.Worker.Extensions.Tests.csproj" />
