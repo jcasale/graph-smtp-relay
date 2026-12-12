@@ -1,4 +1,4 @@
-﻿name: Unit Tests
+name: Unit Tests
 
 on:
   pull_request:
@@ -44,15 +44,20 @@ jobs:
       - name: Setup report generator
         run: dotnet tool install -g dotnet-reportgenerator-globaltool
 
+      - name: Clean solution
+        run: dotnet clean --configuration Release
+
       - name: Run tests
         run: |
           dotnet test \
             --configuration Release \
             --output Detailed \
-            --diagnostic \
-            --diagnostic-output-directory ./diagnostics \
             --config-file ./testconfig.json \
-            --coverage
+            --coverage \
+            -p:EmitCompilerGeneratedFiles=true
+        env:
+          TESTINGPLATFORM_DIAGNOSTIC: 1
+          TESTINGPLATFORM_DIAGNOSTIC_OUTPUT_DIRECTORY: '${{ github.workspace }}/diagnostics'
 
       - name: Upload test result artifacts
         uses: actions/upload-artifact@v7
@@ -60,15 +65,15 @@ jobs:
         with:
           name: test-results-${{ matrix.os }}
           path: |
-            ${{ github.workspace }}/**/diagnostics/**/*
-            ${{ github.workspace }}/**/TestResults/**/*
+            ${{ github.workspace }}/diagnostics/**/*
+            ${{ github.workspace }}/TestResults/**/*
           if-no-files-found: error
 
       - name: Run report generator
         if: always()
         run: |
           reportgenerator \
-            -reports:'**/*.cobertura.xml' \
+            -reports:'${{ github.workspace }}/TestResults/*.cobertura.xml' \
             -targetdir:'${{ github.workspace }}/coveragereport' \
             -reporttypes:'HtmlInline;MarkdownSummaryGithub' \
             -title:'Code Coverage' \
