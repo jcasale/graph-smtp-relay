@@ -1,0 +1,4 @@
+[*.cs]
+dotnet_diagnostic.CA1873.severity = none # Avoid potentially expensive logging.
+
+dotnet_diagnostic.MA0004.severity = none # Use Task.ConfigureAwait.

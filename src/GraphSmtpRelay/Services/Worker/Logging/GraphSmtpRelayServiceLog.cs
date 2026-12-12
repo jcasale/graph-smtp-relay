@@ -16,7 +16,7 @@ internal static partial class GraphSmtpRelayServiceLog
     /// </summary>
     /// <param name="logger">The logger to write to.</param>
     /// <param name="exception">The exception that caused the failure.</param>
-    [LoggerMessage(EventId = EventIds.Failed, Level = LogLevel.Error, Message = "The SMTP server has failed.")]
+    [LoggerMessage(EventId = EventIds.Failed, Level = LogLevels.Failed, Message = "The SMTP server has failed.")]
     internal static partial void LogFailed(ILogger logger, Exception exception);
 
     /// <summary>
@@ -30,7 +30,7 @@ internal static partial class GraphSmtpRelayServiceLog
     /// </summary>
     /// <param name="logger">The logger to write to.</param>
     /// <param name="version">The informational version of the application.</param>
-    [LoggerMessage(EventId = EventIds.Starting, Level = LogLevel.Information, Message = "Starting Graph SMTP relay {Version}.")]
+    [LoggerMessage(EventId = EventIds.Starting, Level = LogLevels.Starting, Message = "Starting Graph SMTP relay {Version}.")]
     private static partial void LogStarting(ILogger logger, string version);
 
     /// <summary>
@@ -47,5 +47,21 @@ internal static partial class GraphSmtpRelayServiceLog
         /// The event identifier for <see cref="LogFailed"/>.
         /// </summary>
         internal const int Failed = 1001;
+    }
+
+    /// <summary>
+    /// Represents the log levels of the <see cref="GraphSmtpRelayServiceLog"/> class, sorted by event identifier.
+    /// </summary>
+    internal static class LogLevels
+    {
+        /// <summary>
+        /// The log level for <see cref="LogStarting(ILogger, string)"/>.
+        /// </summary>
+        internal const LogLevel Starting = LogLevel.Information;
+
+        /// <summary>
+        /// The log level for <see cref="LogFailed"/>.
+        /// </summary>
+        internal const LogLevel Failed = LogLevel.Error;
     }
 }

@@ -19,7 +19,6 @@
                 <Function>^GraphSmtpRelay\..*</Function>
               </Include>
               <Exclude>
-                <Function>.*&lt;.*&gt;b__.*</Function>
                 <Function>^GraphSmtpRelay\..*Tests.*</Function>
               </Exclude>
             </Functions>

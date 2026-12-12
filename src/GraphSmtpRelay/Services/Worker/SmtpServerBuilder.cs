@@ -210,24 +210,45 @@ public sealed class SmtpServerBuilder : IDisposable
     /// </summary>
     /// <param name="sender">The SMTP server that raised the event.</param>
     /// <param name="args">The session event data.</param>
-    private void OnSessionCancelled(object? sender, SmtpServer.SessionEventArgs args) =>
-        LogSessionCancelled(_sessionCancelledLogger, args.Context.SessionId, args.Context.EndpointDefinition.Endpoint, GetRemoteEndPoint(args));
+    private void OnSessionCancelled(object? sender, SmtpServer.SessionEventArgs args)
+    {
+        if (_sessionCancelledLogger.IsEnabled(LogLevels.SessionCancelled))
+        {
+            var remoteEndPoint = GetRemoteEndPoint(args);
+
+            LogSessionCancelled(_sessionCancelledLogger, args.Context.SessionId, args.Context.EndpointDefinition.Endpoint, remoteEndPoint);
+        }
+    }
 
     /// <summary>
     /// Handles the <see cref="SmtpServer.SmtpServer.SessionCompleted"/> event.
     /// </summary>
     /// <param name="sender">The SMTP server that raised the event.</param>
     /// <param name="args">The session event data.</param>
-    private void OnSessionCompleted(object? sender, SmtpServer.SessionEventArgs args) =>
-        LogSessionCompleted(_sessionCompletedLogger, args.Context.SessionId, args.Context.EndpointDefinition.Endpoint, GetRemoteEndPoint(args));
+    private void OnSessionCompleted(object? sender, SmtpServer.SessionEventArgs args)
+    {
+        if (_sessionCompletedLogger.IsEnabled(LogLevels.SessionCompleted))
+        {
+            var remoteEndPoint = GetRemoteEndPoint(args);
+
+            LogSessionCompleted(_sessionCompletedLogger, args.Context.SessionId, args.Context.EndpointDefinition.Endpoint, remoteEndPoint);
+        }
+    }
 
     /// <summary>
     /// Handles the <see cref="SmtpServer.SmtpServer.SessionCreated"/> event.
     /// </summary>
     /// <param name="sender">The SMTP server that raised the event.</param>
     /// <param name="args">The session event data.</param>
-    private void OnSessionCreated(object? sender, SmtpServer.SessionEventArgs args) =>
-        LogSessionCreated(_sessionCreatedLogger, args.Context.SessionId, args.Context.EndpointDefinition.Endpoint, GetRemoteEndPoint(args));
+    private void OnSessionCreated(object? sender, SmtpServer.SessionEventArgs args)
+    {
+        if (_sessionCreatedLogger.IsEnabled(LogLevels.SessionCreated))
+        {
+            var remoteEndPoint = GetRemoteEndPoint(args);
+
+            LogSessionCreated(_sessionCreatedLogger, args.Context.SessionId, args.Context.EndpointDefinition.Endpoint, remoteEndPoint);
+        }
+    }
 
     /// <summary>
     /// Handles the <see cref="SmtpServer.SmtpServer.SessionFaulted"/> event.

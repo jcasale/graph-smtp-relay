@@ -1,7 +1,5 @@
 namespace GraphSmtpRelay.Configuration;
 
-using System.Collections.ObjectModel;
-
 /// <summary>
 /// Represents the settings for the Microsoft Graph client.
 /// </summary>
@@ -20,5 +18,5 @@ public sealed class GraphOptions
     /// <summary>
     /// Gets a value containing the scopes requested when acquiring tokens for Microsoft Graph.
     /// </summary>
-    public ICollection<string> Scopes { get; } = new Collection<string>();
+    public IReadOnlyList<string> Scopes { get; } = [];
 }
