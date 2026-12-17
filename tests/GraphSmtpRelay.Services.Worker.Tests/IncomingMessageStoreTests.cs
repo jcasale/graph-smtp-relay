@@ -218,6 +218,45 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
     }
 
     /// <summary>
+    /// Verifies that the relayed MIME message uses only CRLF line endings on every platform, so quoted-printable soft line breaks survive.
+    /// </summary>
+    /// <returns>A task that represents the asynchronous test.</returns>
+    [TestMethod]
+    public async Task GivenQuotedPrintableMessage_WhenSaved_ThenRelayedMimeUsesCrlfLineEndings()
+    {
+        // Arrange
+        const string lineEnding = "\r\n";
+        const string softLineBreak = "font-si=\r\nze";
+        const string mime =
+            $"From: {EnvelopeSender}\r\n" +
+            $"To: {FirstRecipient}\r\n" +
+            "Subject: Test\r\n" +
+            "Message-ID: <test@example.com>\r\n" +
+            "MIME-Version: 1.0\r\n" +
+            "Content-Type: text/html; charset=us-ascii\r\n" +
+            "Content-Transfer-Encoding: quoted-printable\r\n" +
+            "\r\n" +
+            $"<p>{softLineBreak}</p>\r\n";
+        List<RequestInformation> requests = [];
+        var adapter = CreateAdapter(requests);
+        using var graphClient = new GraphServiceClient(adapter.Object);
+        var store = new IncomingMessageStore(LoggerFactory.CreateLogger<IncomingMessageStore>(), graphClient);
+        var transaction = CreateTransaction(new Mailbox(EnvelopeSender), FirstRecipient);
+        var buffer = new ReadOnlySequence<byte>(Encoding.ASCII.GetBytes(mime));
+
+        // Act
+        var response = await store.SaveAsync(Mock.Of<ISessionContext>(), transaction, buffer, TestContext.CancellationToken);
+        var content = Assert.IsInstanceOfType<MemoryStream>(requests.Single().Content);
+        var relayed = Encoding.ASCII.GetString(Convert.FromBase64String(Encoding.ASCII.GetString(content.ToArray())));
+        var expected = relayed.ReplaceLineEndings(lineEnding);
+
+        // Assert
+        Assert.AreEqual(SmtpReplyCode.Ok, response.ReplyCode);
+        Assert.Contains(softLineBreak, relayed, StringComparison.Ordinal);
+        Assert.AreEqual(expected, relayed, StringComparer.Ordinal);
+    }
+
+    /// <summary>
     /// Verifies that a failure while calling Microsoft Graph returns a temporary response, so the client queues and retries the message.
     /// </summary>
     /// <param name="exception">The exception raised while calling Microsoft Graph.</param>
