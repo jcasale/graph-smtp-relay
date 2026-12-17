@@ -39,16 +39,14 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
     private const string SecondRecipient = "second@example.com";
 
     private static readonly CompositeFormat MessageTemplate = CompositeFormat.Parse(
-        """
-        From: {0}
-        {1}
-        Subject: Test
-        Message-ID: <test@example.com>
-        MIME-Version: 1.0
-        Content-Type: text/plain; charset=us-ascii
-
-        Hello.
-        """);
+        "From: {0}\r\n"
+        + "{1}\r\n"
+        + "Subject: Test\r\n"
+        + "Message-ID: <test@example.com>\r\n"
+        + "MIME-Version: 1.0\r\n"
+        + "Content-Type: text/plain; charset=us-ascii\r\n"
+        + "\r\n"
+        + "Hello.");
 
     /// <summary>
     /// Initializes a new instance of the <see cref="IncomingMessageStoreTests"/> class.
@@ -73,21 +71,61 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
     ];
 
     /// <summary>
-    /// Verifies that an envelope recipient missing from the message headers is added to the <c>Bcc</c> header and survives the encoding of the relayed message.
+    /// Verifies that a comment-only <c>Bcc</c> header is preserved when all envelope recipients appear in <c>To</c>.
     /// </summary>
     /// <returns>A task that represents the asynchronous test.</returns>
     [TestMethod]
-    public async Task GivenEnvelopeOnlyRecipient_WhenSaved_ThenRecipientIsAddedAsBcc()
+    public async Task GivenCommentOnlyBccAndAllRecipientsVisible_WhenSaved_ThenBccCommentIsPreserved()
     {
         // Arrange
-        const string recipientHeader = $"To: {FirstRecipient}";
+        const string comment = "(undisclosed recipients)";
+        const string recipientHeaders = $"To: {FirstRecipient}\r\nBcc: {comment}";
+        const SmtpReplyCode expectedReplyCode = SmtpReplyCode.Ok;
+        const int expectedRequestCount = 1;
+        List<RequestInformation> requests = [];
+        var adapter = CreateAdapter(requests);
+        using var graphClient = new GraphServiceClient(adapter.Object);
+        var store = new IncomingMessageStore(LoggerFactory.CreateLogger<IncomingMessageStore>(), graphClient);
+        var transaction = CreateTransaction(new Mailbox(EnvelopeSender), FirstRecipient);
+        var buffer = CreateBuffer(EnvelopeSender, recipientHeaders);
+
+        // Act
+        var response = await store.SaveAsync(Mock.Of<ISessionContext>(), transaction, buffer, TestContext.CancellationToken);
+        using var relayed = DecodeRequest(requests.Single());
+        var bccHeader = relayed.Headers[HeaderId.Bcc];
+        var bcc = GetAddresses(relayed.Bcc);
+
+        // Assert
+        Assert.AreEqual(expectedReplyCode, response.ReplyCode);
+        Assert.HasCount(expectedRequestCount, requests);
+        Assert.AreEqual(comment, bccHeader, StringComparer.Ordinal);
+        Assert.IsEmpty(bcc);
+    }
+
+    /// <summary>
+    /// Verifies that an envelope recipient missing from the message headers is added to the <c>Bcc</c> header and survives the encoding of the relayed message.
+    /// </summary>
+    /// <param name="bccHeader">The optional comment-only <c>Bcc</c> header, including its leading line break.</param>
+    /// <returns>A task that represents the asynchronous test.</returns>
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("\r\nBcc: (undisclosed recipients)")]
+    [DataRow("\r\nBcc: (undisclosed (blind) recipients) (second comment)")]
+    [DataRow("\r\nBcc: (undisclosed \\) recipients)")]
+    [DataRow("\r\nBcc: (undisclosed\r\n\trecipients)")]
+    public async Task GivenEnvelopeOnlyRecipient_WhenSaved_ThenRecipientIsAddedAsBcc(string bccHeader)
+    {
+        // Arrange
+        const SmtpReplyCode expectedReplyCode = SmtpReplyCode.Ok;
+        const int expectedRequestCount = 1;
+        var recipientHeaders = $"To: {FirstRecipient}{bccHeader}";
         string[] expectedBcc = [SecondRecipient];
         List<RequestInformation> requests = [];
         var adapter = CreateAdapter(requests);
         using var graphClient = new GraphServiceClient(adapter.Object);
         var store = new IncomingMessageStore(LoggerFactory.CreateLogger<IncomingMessageStore>(), graphClient);
         var transaction = CreateTransaction(new Mailbox(EnvelopeSender), FirstRecipient, SecondRecipient);
-        var buffer = CreateBuffer(EnvelopeSender, recipientHeader);
+        var buffer = CreateBuffer(EnvelopeSender, recipientHeaders);
 
         // Act
         var response = await store.SaveAsync(Mock.Of<ISessionContext>(), transaction, buffer, TestContext.CancellationToken);
@@ -95,7 +133,8 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
         var bcc = GetAddresses(relayed.Bcc);
 
         // Assert
-        Assert.AreEqual(SmtpReplyCode.Ok, response.ReplyCode);
+        Assert.AreEqual(expectedReplyCode, response.ReplyCode);
+        Assert.HasCount(expectedRequestCount, requests);
         CollectionAssert.AreEqual(expectedBcc, bcc, StringComparer.OrdinalIgnoreCase);
     }
 
@@ -164,6 +203,36 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
         // Assert
         Assert.AreEqual(expectedReplyCode, response.ReplyCode);
         Assert.AreEqual(expectedMessage, response.Message, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Verifies that a malformed <c>Bcc</c> header returns a permanent failure before sending a Graph request.
+    /// </summary>
+    /// <param name="comment">The invalid header value.</param>
+    /// <returns>A task that represents the asynchronous test.</returns>
+    [TestMethod]
+    [DataRow("(unclosed comment")]
+    [DataRow("(undisclosed recipients) >")]
+    public async Task GivenInvalidBccComment_WhenSaved_ThenInvalidMimeMessageIsReturnedAndGraphIsNotCalled(string comment)
+    {
+        // Arrange
+        const SmtpReplyCode expectedReplyCode = SmtpReplyCode.TransactionFailed;
+        const string expectedMessage = SmtpResponseMessages.InvalidMimeMessage;
+        var recipientHeaders = $"To: {FirstRecipient}\r\nBcc: {comment}";
+        List<RequestInformation> requests = [];
+        var adapter = CreateAdapter(requests);
+        using var graphClient = new GraphServiceClient(adapter.Object);
+        var store = new IncomingMessageStore(LoggerFactory.CreateLogger<IncomingMessageStore>(), graphClient);
+        var transaction = CreateTransaction(new Mailbox(EnvelopeSender), FirstRecipient, SecondRecipient);
+        var buffer = CreateBuffer(EnvelopeSender, recipientHeaders);
+
+        // Act
+        var response = await store.SaveAsync(Mock.Of<ISessionContext>(), transaction, buffer, TestContext.CancellationToken);
+
+        // Assert
+        Assert.AreEqual(expectedReplyCode, response.ReplyCode);
+        Assert.AreEqual(expectedMessage, response.Message, StringComparer.Ordinal);
+        Assert.IsEmpty(requests);
     }
 
     /// <summary>
