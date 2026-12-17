@@ -154,8 +154,12 @@ public sealed class IncomingMessageStore : MessageStore
     /// <returns>A stream that contains the base64-encoded message.</returns>
     private static async Task<MemoryStream> EncodeAsync(MimeMessage message, CancellationToken cancellationToken)
     {
+        // Exchange Online corrupts quoted-printable content without CRLF line endings, but MimeKit defaults to the line ending of the host.
+        var options = FormatOptions.Default.Clone();
+        options.NewLineFormat = NewLineFormat.Dos;
+
         using var mime = new MemoryStream();
-        await message.WriteToAsync(mime, cancellationToken);
+        await message.WriteToAsync(options, mime, cancellationToken);
 
         var base64 = Convert.ToBase64String(mime.GetBuffer(), 0, (int)mime.Length);
 
