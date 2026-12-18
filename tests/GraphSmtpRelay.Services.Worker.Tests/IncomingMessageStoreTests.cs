@@ -287,15 +287,18 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
     }
 
     /// <summary>
-    /// Verifies that the relayed MIME message uses only CRLF line endings on every platform, so quoted-printable soft line breaks survive.
+    /// Verifies that relayed MIME headers use CRLF and the complete quoted-printable body is preserved.
     /// </summary>
     /// <returns>A task that represents the asynchronous test.</returns>
     [TestMethod]
-    public async Task GivenQuotedPrintableMessage_WhenSaved_ThenRelayedMimeUsesCrlfLineEndings()
+    public async Task GivenQuotedPrintableMessage_WhenSaved_ThenRelayedMimePreservesQuotedPrintableBody()
     {
         // Arrange
         const string lineEnding = "\r\n";
-        const string softLineBreak = "font-si=\r\nze";
+        const string headerSeparator = "\r\n\r\n";
+        const string expectedBody = "<p>font-si=\r\nze</p>\r\n";
+        const SmtpReplyCode expectedReplyCode = SmtpReplyCode.Ok;
+        const int minimumSeparatorIndex = 0;
         const string mime =
             $"From: {EnvelopeSender}\r\n" +
             $"To: {FirstRecipient}\r\n" +
@@ -303,26 +306,34 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
             "Message-ID: <test@example.com>\r\n" +
             "MIME-Version: 1.0\r\n" +
             "Content-Type: text/html; charset=us-ascii\r\n" +
-            "Content-Transfer-Encoding: quoted-printable\r\n" +
-            "\r\n" +
-            $"<p>{softLineBreak}</p>\r\n";
+            "Content-Transfer-Encoding: quoted-printable" +
+            headerSeparator +
+            expectedBody;
+        var headerSeparatorBytes = Encoding.ASCII.GetBytes(headerSeparator);
+        var expectedBodyBytes = Encoding.ASCII.GetBytes(expectedBody);
         List<RequestInformation> requests = [];
         var adapter = CreateAdapter(requests);
         using var graphClient = new GraphServiceClient(adapter.Object);
         var store = new IncomingMessageStore(LoggerFactory.CreateLogger<IncomingMessageStore>(), graphClient);
         var transaction = CreateTransaction(new Mailbox(EnvelopeSender), FirstRecipient);
-        var buffer = new ReadOnlySequence<byte>(Encoding.ASCII.GetBytes(mime));
+
+        // SmtpServer consumes the final CRLF as part of the DATA terminator.
+        var buffer = new ReadOnlySequence<byte>(Encoding.ASCII.GetBytes(mime[..^lineEnding.Length]));
 
         // Act
         var response = await store.SaveAsync(Mock.Of<ISessionContext>(), transaction, buffer, TestContext.CancellationToken);
         var content = Assert.IsInstanceOfType<MemoryStream>(requests.Single().Content);
-        var relayed = Encoding.ASCII.GetString(Convert.FromBase64String(Encoding.ASCII.GetString(content.ToArray())));
-        var expected = relayed.ReplaceLineEndings(lineEnding);
+        var relayed = Convert.FromBase64String(Encoding.ASCII.GetString(content.ToArray()));
+        var separatorIndex = relayed.AsSpan().IndexOf(headerSeparatorBytes);
+        Assert.IsGreaterThanOrEqualTo(minimumSeparatorIndex, separatorIndex);
+        var headers = Encoding.ASCII.GetString(relayed.AsSpan(0, separatorIndex));
+        var headersWithCrlf = headers.ReplaceLineEndings(lineEnding);
+        var body = relayed[(separatorIndex + headerSeparatorBytes.Length)..];
 
         // Assert
-        Assert.AreEqual(SmtpReplyCode.Ok, response.ReplyCode);
-        Assert.Contains(softLineBreak, relayed, StringComparison.Ordinal);
-        Assert.AreEqual(expected, relayed, StringComparer.Ordinal);
+        Assert.AreEqual(expectedReplyCode, response.ReplyCode);
+        Assert.AreEqual(headersWithCrlf, headers, StringComparer.Ordinal);
+        Assert.AreSequenceEqual(expectedBodyBytes, body);
     }
 
     /// <summary>
