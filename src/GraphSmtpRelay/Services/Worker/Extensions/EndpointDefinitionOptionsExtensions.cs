@@ -10,7 +10,7 @@ using SmtpServer;
 /// <summary>
 /// Represents a set of extension members for mapping an <see cref="EndpointDefinitionOptions"/> to the SMTP server types.
 /// </summary>
-public static class EndpointDefinitionOptionsExtensions
+internal static class EndpointDefinitionOptionsExtensions
 {
     /// <summary>
     /// Provides extension members for an <see cref="EndpointDefinitionOptions"/>.

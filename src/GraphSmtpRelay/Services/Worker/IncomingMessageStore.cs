@@ -1,17 +1,15 @@
 namespace GraphSmtpRelay.Services.Worker;
 
 using System.Buffers;
-using System.IO.Pipelines;
-using System.Text;
 
 using Azure.Identity;
+
+using GraphSmtpRelay.Services.Worker.Extensions;
 
 using Microsoft.Graph;
 using Microsoft.Graph.Models.ODataErrors;
 using Microsoft.Kiota.Abstractions;
 using Microsoft.Kiota.Abstractions.Serialization;
-
-using MimeKit;
 
 using SmtpServer;
 using SmtpServer.Mail;
@@ -71,99 +69,77 @@ public sealed class IncomingMessageStore : MessageStore
             return SmtpResponses.InvalidSender;
         }
 
-        MimeMessage message;
+        var sender = transaction.From.AsAddress();
+
+        string messageId;
+        MemoryStream content;
         try
         {
-            await using var stream = PipeReader.Create(buffer).AsStream();
-
-            message = await MimeMessage.LoadAsync(stream, cancellationToken);
+            var message = await RawMimeMessage.LoadAsync(buffer, cancellationToken);
+            messageId = message.Headers.ReconcileWithEnvelope(transaction);
+            content = await message.EncodeAsync(cancellationToken);
         }
-        catch (FormatException ex)
+        catch (Exception e)
         {
-            LogInvalidMimeMessage(_logger, ex, context.SessionId);
+            LogInvalidMimeMessage(_logger, e, context.SessionId);
 
             return SmtpResponses.InvalidMimeMessage;
         }
 
-        using (message)
+        try
         {
-            message.ReconcileWithEnvelope(transaction);
+            var request = _graphClient.Users[sender].SendMail.ToPostRequestInformation(new());
+            request.Headers.Remove(ContentTypeHeader);
+            request.SetStreamContent(content, MimeContentType);
 
-            var sender = message.From.Mailboxes.Single().Address;
-
-            try
-            {
-                await using var content = await EncodeAsync(message, cancellationToken);
-
-                var request = _graphClient.Users[sender].SendMail.ToPostRequestInformation(new());
-                request.Headers.Remove(ContentTypeHeader);
-                request.SetStreamContent(content, MimeContentType);
-
-                await _graphClient.RequestAdapter.SendNoContentAsync(request, ErrorMapping, cancellationToken);
-            }
-            catch (ODataError ex)
-            {
-                LogGraphRejected(_logger, ex, message.MessageId, sender, ex.ResponseStatusCode, ex.Error?.Code);
-
-                return MapError(ex);
-            }
-            catch (ApiException ex)
-            {
-                // Kiota throws a bare API exception when a failure response has no error body it can deserialize, such as a gateway error.
-                LogGraphFailedWithoutErrorBody(_logger, ex, message.MessageId, sender, ex.ResponseStatusCode);
-
-                return MapStatusCode(ex.ResponseStatusCode);
-            }
-            catch (AuthenticationFailedException ex)
-            {
-                LogRelayFailed(_logger, ex, message.MessageId, sender);
-
-                return SmtpResponses.TemporaryAuthenticationFailure;
-            }
-            catch (HttpRequestException ex)
-            {
-                LogRelayFailed(_logger, ex, message.MessageId, sender);
-
-                return SmtpResponses.TemporaryNetworkFailure;
-            }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                LogRelayFailed(_logger, ex, message.MessageId, sender);
-
-                return SmtpResponses.TemporaryNetworkFailure;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // Reports any other failure as temporary, so the client queues and retries instead of losing the session or bouncing the message.
-                LogRelayFailedUnexpectedly(_logger, ex, message.MessageId, sender);
-
-                return SmtpResponses.TemporaryFailure;
-            }
-
-            LogMessageRelayed(_logger, message.MessageId, sender);
-
-            return SmtpResponse.Ok;
+            await _graphClient.RequestAdapter.SendNoContentAsync(request, ErrorMapping, cancellationToken);
         }
-    }
+        catch (ODataError e)
+        {
+            LogGraphRejected(_logger, e, messageId, sender, e.ResponseStatusCode, e.Error?.Code);
 
-    /// <summary>
-    /// Serializes the message and encodes it as base64, which is the request body Microsoft Graph expects for a MIME message.
-    /// </summary>
-    /// <param name="message">The MIME message to encode.</param>
-    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
-    /// <returns>A stream that contains the base64-encoded message.</returns>
-    private static async Task<MemoryStream> EncodeAsync(MimeMessage message, CancellationToken cancellationToken)
-    {
-        // Exchange Online corrupts quoted-printable content without CRLF line endings, but MimeKit defaults to the line ending of the host.
-        var options = FormatOptions.Default.Clone();
-        options.NewLineFormat = NewLineFormat.Dos;
+            return MapError(e);
+        }
+        catch (ApiException e)
+        {
+            // Kiota throws a bare API exception when a failure response has no error body it can deserialize, such as a gateway error.
+            LogGraphFailedWithoutErrorBody(_logger, e, messageId, sender, e.ResponseStatusCode);
 
-        using var mime = new MemoryStream();
-        await message.WriteToAsync(options, mime, cancellationToken);
+            return MapStatusCode(e.ResponseStatusCode);
+        }
+        catch (AuthenticationFailedException e)
+        {
+            LogRelayFailed(_logger, e, messageId, sender);
 
-        var base64 = Convert.ToBase64String(mime.GetBuffer(), 0, (int)mime.Length);
+            return SmtpResponses.TemporaryAuthenticationFailure;
+        }
+        catch (HttpRequestException e)
+        {
+            LogRelayFailed(_logger, e, messageId, sender);
 
-        return new(Encoding.ASCII.GetBytes(base64));
+            return SmtpResponses.TemporaryNetworkFailure;
+        }
+        catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogRelayFailed(_logger, e, messageId, sender);
+
+            return SmtpResponses.TemporaryNetworkFailure;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // Reports any other failure as temporary, so the client queues and retries instead of losing the session or bouncing the message.
+            LogRelayFailedUnexpectedly(_logger, e, messageId, sender);
+
+            return SmtpResponses.TemporaryFailure;
+        }
+        finally
+        {
+            await content.DisposeAsync();
+        }
+
+        LogMessageRelayed(_logger, messageId, sender);
+
+        return SmtpResponse.Ok;
     }
 
     /// <summary>

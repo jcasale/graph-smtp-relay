@@ -1,4 +1,6 @@
-namespace GraphSmtpRelay.Services.Worker.Tests;
+namespace GraphSmtpRelay.Services.Worker.Extensions.Tests;
+
+using GraphSmtpRelay.Services.Worker.Extensions;
 
 using MimeKit;
 
@@ -27,6 +29,26 @@ public sealed class MimeMessageExtensionsTests
     private const string To = "To";
     private const string UpperCaseEnvelopeSender = "SENDER@EXAMPLE.COM";
     private const string UpperCaseFirstRecipient = "FIRST@EXAMPLE.COM";
+
+    /// <summary>
+    /// Verifies that envelope-only recipients keep their first spelling and order when case variants are present.
+    /// </summary>
+    [TestMethod]
+    public void GivenCaseVariantEnvelopeRecipients_WhenReconciled_ThenBccKeepsFirstSpellingAndOrder()
+    {
+        // Arrange
+        const string upperCaseSecondRecipient = "SECOND@EXAMPLE.COM";
+        string[] expectedBcc = [SecondRecipient, UpperCaseFirstRecipient];
+        using var message = CreateMessage(EnvelopeSender);
+        var transaction = CreateTransaction(EnvelopeSender, SecondRecipient, UpperCaseFirstRecipient, upperCaseSecondRecipient, FirstRecipient);
+
+        // Act
+        message.ReconcileWithEnvelope(transaction);
+        var bcc = GetAddresses(message.Bcc);
+
+        // Assert
+        CollectionAssert.AreEqual(expectedBcc, bcc, StringComparer.Ordinal);
+    }
 
     /// <summary>
     /// Verifies that duplicate recipients across the recipient headers are reduced to a single occurrence.

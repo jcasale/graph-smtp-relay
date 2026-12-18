@@ -29,6 +29,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="GraphSmtpRelay.Services.Worker.Extensions.Tests" />
     <InternalsVisibleTo Include="GraphSmtpRelay.Services.Worker.Tests" />
   </ItemGroup>
 

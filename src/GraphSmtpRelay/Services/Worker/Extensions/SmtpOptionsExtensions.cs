@@ -7,7 +7,7 @@ using SmtpServer;
 /// <summary>
 /// Represents a set of extension members for mapping an <see cref="SmtpOptions"/> to the SMTP server types.
 /// </summary>
-public static class SmtpOptionsExtensions
+internal static class SmtpOptionsExtensions
 {
     // The maximum message size in bytes, which is 4 MB.
     private const int MaxMessageSize = 4 * 1024 * 1024;

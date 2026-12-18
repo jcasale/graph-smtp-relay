@@ -39,16 +39,14 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
     private const string SecondRecipient = "second@example.com";
 
     private static readonly CompositeFormat MessageTemplate = CompositeFormat.Parse(
-        """
-        From: {0}
-        {1}
-        Subject: Test
-        Message-ID: <test@example.com>
-        MIME-Version: 1.0
-        Content-Type: text/plain; charset=us-ascii
-
-        Hello.
-        """);
+        "From: {0}\r\n"
+        + "{1}\r\n"
+        + "Subject: Test\r\n"
+        + "Message-ID: <test@example.com>\r\n"
+        + "MIME-Version: 1.0\r\n"
+        + "Content-Type: text/plain; charset=us-ascii\r\n"
+        + "\r\n"
+        + "Hello.");
 
     /// <summary>
     /// Initializes a new instance of the <see cref="IncomingMessageStoreTests"/> class.
@@ -73,21 +71,61 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
     ];
 
     /// <summary>
-    /// Verifies that an envelope recipient missing from the message headers is added to the <c>Bcc</c> header and survives the encoding of the relayed message.
+    /// Verifies that a comment-only <c>Bcc</c> header is preserved when all envelope recipients appear in <c>To</c>.
     /// </summary>
     /// <returns>A task that represents the asynchronous test.</returns>
     [TestMethod]
-    public async Task GivenEnvelopeOnlyRecipient_WhenSaved_ThenRecipientIsAddedAsBcc()
+    public async Task GivenCommentOnlyBccAndAllRecipientsVisible_WhenSaved_ThenBccCommentIsPreserved()
     {
         // Arrange
-        const string recipientHeader = $"To: {FirstRecipient}";
+        const string comment = "(undisclosed recipients)";
+        const string recipientHeaders = $"To: {FirstRecipient}\r\nBcc: {comment}";
+        const SmtpReplyCode expectedReplyCode = SmtpReplyCode.Ok;
+        const int expectedRequestCount = 1;
+        List<RequestInformation> requests = [];
+        var adapter = CreateAdapter(requests);
+        using var graphClient = new GraphServiceClient(adapter.Object);
+        var store = new IncomingMessageStore(LoggerFactory.CreateLogger<IncomingMessageStore>(), graphClient);
+        var transaction = CreateTransaction(new Mailbox(EnvelopeSender), FirstRecipient);
+        var buffer = CreateBuffer(EnvelopeSender, recipientHeaders);
+
+        // Act
+        var response = await store.SaveAsync(Mock.Of<ISessionContext>(), transaction, buffer, TestContext.CancellationToken);
+        using var relayed = DecodeRequest(requests.Single());
+        var bccHeader = relayed.Headers[HeaderId.Bcc];
+        var bcc = GetAddresses(relayed.Bcc);
+
+        // Assert
+        Assert.AreEqual(expectedReplyCode, response.ReplyCode);
+        Assert.HasCount(expectedRequestCount, requests);
+        Assert.AreEqual(comment, bccHeader, StringComparer.Ordinal);
+        Assert.IsEmpty(bcc);
+    }
+
+    /// <summary>
+    /// Verifies that an envelope recipient missing from the message headers is added to the <c>Bcc</c> header and survives the encoding of the relayed message.
+    /// </summary>
+    /// <param name="bccHeader">The optional comment-only <c>Bcc</c> header, including its leading line break.</param>
+    /// <returns>A task that represents the asynchronous test.</returns>
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("\r\nBcc: (undisclosed recipients)")]
+    [DataRow("\r\nBcc: (undisclosed (blind) recipients) (second comment)")]
+    [DataRow("\r\nBcc: (undisclosed \\) recipients)")]
+    [DataRow("\r\nBcc: (undisclosed\r\n\trecipients)")]
+    public async Task GivenEnvelopeOnlyRecipient_WhenSaved_ThenRecipientIsAddedAsBcc(string bccHeader)
+    {
+        // Arrange
+        const SmtpReplyCode expectedReplyCode = SmtpReplyCode.Ok;
+        const int expectedRequestCount = 1;
+        var recipientHeaders = $"To: {FirstRecipient}{bccHeader}";
         string[] expectedBcc = [SecondRecipient];
         List<RequestInformation> requests = [];
         var adapter = CreateAdapter(requests);
         using var graphClient = new GraphServiceClient(adapter.Object);
         var store = new IncomingMessageStore(LoggerFactory.CreateLogger<IncomingMessageStore>(), graphClient);
         var transaction = CreateTransaction(new Mailbox(EnvelopeSender), FirstRecipient, SecondRecipient);
-        var buffer = CreateBuffer(EnvelopeSender, recipientHeader);
+        var buffer = CreateBuffer(EnvelopeSender, recipientHeaders);
 
         // Act
         var response = await store.SaveAsync(Mock.Of<ISessionContext>(), transaction, buffer, TestContext.CancellationToken);
@@ -95,7 +133,8 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
         var bcc = GetAddresses(relayed.Bcc);
 
         // Assert
-        Assert.AreEqual(SmtpReplyCode.Ok, response.ReplyCode);
+        Assert.AreEqual(expectedReplyCode, response.ReplyCode);
+        Assert.HasCount(expectedRequestCount, requests);
         CollectionAssert.AreEqual(expectedBcc, bcc, StringComparer.OrdinalIgnoreCase);
     }
 
@@ -167,6 +206,36 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
     }
 
     /// <summary>
+    /// Verifies that a malformed <c>Bcc</c> header returns a permanent failure before sending a Graph request.
+    /// </summary>
+    /// <param name="comment">The invalid header value.</param>
+    /// <returns>A task that represents the asynchronous test.</returns>
+    [TestMethod]
+    [DataRow("(unclosed comment")]
+    [DataRow("(undisclosed recipients) >")]
+    public async Task GivenInvalidBccComment_WhenSaved_ThenInvalidMimeMessageIsReturnedAndGraphIsNotCalled(string comment)
+    {
+        // Arrange
+        const SmtpReplyCode expectedReplyCode = SmtpReplyCode.TransactionFailed;
+        const string expectedMessage = SmtpResponseMessages.InvalidMimeMessage;
+        var recipientHeaders = $"To: {FirstRecipient}\r\nBcc: {comment}";
+        List<RequestInformation> requests = [];
+        var adapter = CreateAdapter(requests);
+        using var graphClient = new GraphServiceClient(adapter.Object);
+        var store = new IncomingMessageStore(LoggerFactory.CreateLogger<IncomingMessageStore>(), graphClient);
+        var transaction = CreateTransaction(new Mailbox(EnvelopeSender), FirstRecipient, SecondRecipient);
+        var buffer = CreateBuffer(EnvelopeSender, recipientHeaders);
+
+        // Act
+        var response = await store.SaveAsync(Mock.Of<ISessionContext>(), transaction, buffer, TestContext.CancellationToken);
+
+        // Assert
+        Assert.AreEqual(expectedReplyCode, response.ReplyCode);
+        Assert.AreEqual(expectedMessage, response.Message, StringComparer.Ordinal);
+        Assert.IsEmpty(requests);
+    }
+
+    /// <summary>
     /// Verifies that a message that is not a valid MIME message is rejected without calling Microsoft Graph.
     /// </summary>
     /// <returns>A task that represents the asynchronous test.</returns>
@@ -218,15 +287,18 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
     }
 
     /// <summary>
-    /// Verifies that the relayed MIME message uses only CRLF line endings on every platform, so quoted-printable soft line breaks survive.
+    /// Verifies that relayed MIME headers use CRLF and the complete quoted-printable body is preserved.
     /// </summary>
     /// <returns>A task that represents the asynchronous test.</returns>
     [TestMethod]
-    public async Task GivenQuotedPrintableMessage_WhenSaved_ThenRelayedMimeUsesCrlfLineEndings()
+    public async Task GivenQuotedPrintableMessage_WhenSaved_ThenRelayedMimePreservesQuotedPrintableBody()
     {
         // Arrange
         const string lineEnding = "\r\n";
-        const string softLineBreak = "font-si=\r\nze";
+        const string headerSeparator = "\r\n\r\n";
+        const string expectedBody = "<p>font-si=\r\nze</p>\r\n";
+        const SmtpReplyCode expectedReplyCode = SmtpReplyCode.Ok;
+        const int minimumSeparatorIndex = 0;
         const string mime =
             $"From: {EnvelopeSender}\r\n" +
             $"To: {FirstRecipient}\r\n" +
@@ -234,26 +306,34 @@ public sealed class IncomingMessageStoreTests : TestLoggerBase
             "Message-ID: <test@example.com>\r\n" +
             "MIME-Version: 1.0\r\n" +
             "Content-Type: text/html; charset=us-ascii\r\n" +
-            "Content-Transfer-Encoding: quoted-printable\r\n" +
-            "\r\n" +
-            $"<p>{softLineBreak}</p>\r\n";
+            "Content-Transfer-Encoding: quoted-printable" +
+            headerSeparator +
+            expectedBody;
+        var headerSeparatorBytes = Encoding.ASCII.GetBytes(headerSeparator);
+        var expectedBodyBytes = Encoding.ASCII.GetBytes(expectedBody);
         List<RequestInformation> requests = [];
         var adapter = CreateAdapter(requests);
         using var graphClient = new GraphServiceClient(adapter.Object);
         var store = new IncomingMessageStore(LoggerFactory.CreateLogger<IncomingMessageStore>(), graphClient);
         var transaction = CreateTransaction(new Mailbox(EnvelopeSender), FirstRecipient);
-        var buffer = new ReadOnlySequence<byte>(Encoding.ASCII.GetBytes(mime));
+
+        // SmtpServer consumes the final CRLF as part of the DATA terminator.
+        var buffer = new ReadOnlySequence<byte>(Encoding.ASCII.GetBytes(mime[..^lineEnding.Length]));
 
         // Act
         var response = await store.SaveAsync(Mock.Of<ISessionContext>(), transaction, buffer, TestContext.CancellationToken);
         var content = Assert.IsInstanceOfType<MemoryStream>(requests.Single().Content);
-        var relayed = Encoding.ASCII.GetString(Convert.FromBase64String(Encoding.ASCII.GetString(content.ToArray())));
-        var expected = relayed.ReplaceLineEndings(lineEnding);
+        var relayed = Convert.FromBase64String(Encoding.ASCII.GetString(content.ToArray()));
+        var separatorIndex = relayed.AsSpan().IndexOf(headerSeparatorBytes);
+        Assert.IsGreaterThanOrEqualTo(minimumSeparatorIndex, separatorIndex);
+        var headers = Encoding.ASCII.GetString(relayed.AsSpan(0, separatorIndex));
+        var headersWithCrlf = headers.ReplaceLineEndings(lineEnding);
+        var body = relayed[(separatorIndex + headerSeparatorBytes.Length)..];
 
         // Assert
-        Assert.AreEqual(SmtpReplyCode.Ok, response.ReplyCode);
-        Assert.Contains(softLineBreak, relayed, StringComparison.Ordinal);
-        Assert.AreEqual(expected, relayed, StringComparer.Ordinal);
+        Assert.AreEqual(expectedReplyCode, response.ReplyCode);
+        Assert.AreEqual(headersWithCrlf, headers, StringComparer.Ordinal);
+        Assert.AreSequenceEqual(expectedBodyBytes, body);
     }
 
     /// <summary>
