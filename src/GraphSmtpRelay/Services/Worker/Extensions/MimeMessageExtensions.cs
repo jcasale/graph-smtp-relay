@@ -99,8 +99,8 @@ internal static class MimeMessageExtensions
     /// Determines whether a raw header value consists only of comments and folding whitespace.
     /// </summary>
     /// <param name="value">The raw header value, including its final line ending.</param>
-    /// <returns>Whether the value contains only valid comments and folding whitespace.</returns>
-    private static bool IsCommentOnly(ReadOnlySpan<byte> value)
+    /// <returns><see langword="true"/> if the value contains only valid comments and folding whitespace; otherwise <see langword="false"/>.</returns>
+    private static bool IsCommentOrWhitespaceOnly(ReadOnlySpan<byte> value)
     {
         if (value.EndsWith("\r\n"u8))
         {
@@ -108,40 +108,90 @@ internal static class MimeMessageExtensions
         }
 
         var depth = 0;
+
         for (var index = 0; index < value.Length; index++)
         {
             var current = value[index];
             switch (current)
             {
+                // Accept whitespace inside or outside a comment.
                 case (byte)' ' or (byte)'\t':
                     break;
 
-                case (byte)'\r' when index + 2 < value.Length && value[index + 1] == (byte)'\n' && value[index + 2] is (byte)' ' or (byte)'\t':
+                // Validate and consume folding whitespace.
+                case (byte)'\r':
+                    if (!IsFoldingWhitespace(value, index))
+                    {
+                        return false;
+                    }
+
                     index++;
                     break;
 
+                // Open a new or nested comment.
                 case (byte)'(':
                     depth++;
                     break;
 
-                case (byte)')' when depth > 0:
+                // Reject unmatched closing parentheses.
+                case (byte)')':
+                    if (depth == 0)
+                    {
+                        return false;
+                    }
+
                     depth--;
                     break;
 
-                case (byte)'\\' when depth > 0 && index + 1 < value.Length && value[index + 1] is (byte)'\t' or (>= 32 and <= 126):
+                // Validate and consume an escaped character.
+                case (byte)'\\':
+                    if (depth == 0 || !IsQuotedPair(value, index))
+                    {
+                        return false;
+                    }
+
                     index++;
                     break;
 
-                case >= 33 and <= 126 when depth > 0 && current != (byte)'\\':
+                // Accept ordinary printable ASCII only within a comment.
+                case >= (byte)'!' and <= (byte)'~':
+                    if (depth == 0)
+                    {
+                        return false;
+                    }
+
                     break;
 
+                // Reject unsupported characters.
                 default:
                     return false;
             }
         }
 
+        // Ensure all opened comments have been closed.
         return depth == 0;
     }
+
+    /// <summary>
+    /// Determines whether the specified position begins a valid folding whitespace sequence.
+    /// </summary>
+    /// <param name="value">The raw header value.</param>
+    /// <param name="index">The position of the carriage return.</param>
+    /// <returns><see langword="true"/> if the folding whitespace sequence is valid; otherwise <see langword="false"/>.</returns>
+    private static bool IsFoldingWhitespace(ReadOnlySpan<byte> value, int index) =>
+        index + 2 < value.Length
+        && value[index + 1] == (byte)'\n'
+        && value[index + 2] is (byte)' ' or (byte)'\t';
+
+    /// <summary>
+    /// Determines whether a backslash precedes a valid escaped character.
+    /// </summary>
+    /// <param name="value">The raw header value.</param>
+    /// <param name="index">The position of the backslash.</param>
+    /// <returns><see langword="true"/> if the quoted-pair is valid; otherwise <see langword="false"/>.</returns>
+    private static bool IsQuotedPair(ReadOnlySpan<byte> value, int index) =>
+        index + 1 < value.Length
+        && value[index + 1] is (byte)'\t' or (>= (byte)' ' and <= (byte)'~');
 
     /// <summary>
     /// Reads every occurrence of an address header, preserving the parsed mailbox display names.
@@ -172,7 +222,7 @@ internal static class MimeMessageExtensions
 
             if (!InternetAddressList.TryParse(header.RawValue, out var addresses))
             {
-                if (id == HeaderId.Bcc && IsCommentOnly(header.RawValue))
+                if (id == HeaderId.Bcc && IsCommentOrWhitespaceOnly(header.RawValue))
                 {
                     continue;
                 }
