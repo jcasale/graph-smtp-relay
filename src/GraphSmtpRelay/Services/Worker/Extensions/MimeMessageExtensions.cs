@@ -1,7 +1,5 @@
 namespace GraphSmtpRelay.Services.Worker.Extensions;
 
-using System.Buffers;
-
 using MimeKit;
 using MimeKit.Utils;
 
@@ -15,9 +13,6 @@ internal static class MimeMessageExtensions
 {
     // The comparer used to evaluate email address equality.
     private static readonly StringComparer AddressComparer = StringComparer.OrdinalIgnoreCase;
-
-    // The byte values recognized as header whitespace.
-    private static readonly SearchValues<byte> WhitespaceBytes = SearchValues.Create(" \t\r\n"u8);
 
     /// <summary>
     /// Provides extension members for a <see cref="MimeMessage"/>.
@@ -106,11 +101,45 @@ internal static class MimeMessageExtensions
     }
 
     /// <summary>
-    /// Determines whether a raw header value consists only of comments and folding whitespace.
+    /// Determines whether the specified position begins a valid folding whitespace sequence.
+    /// </summary>
+    /// <param name="value">The raw header value.</param>
+    /// <param name="index">The position of the carriage return.</param>
+    /// <returns><see langword="true"/> if the folding whitespace sequence is valid; otherwise <see langword="false"/>.</returns>
+    private static bool IsFoldingWhitespace(ReadOnlySpan<byte> value, int index) =>
+        index + 2 < value.Length
+        && value[index + 1] == (byte)'\n'
+        && value[index + 2] is (byte)' ' or (byte)'\t';
+
+    /// <summary>
+    /// Determines whether a backslash precedes a valid escaped character.
+    /// </summary>
+    /// <param name="value">The raw header value.</param>
+    /// <param name="index">The position of the backslash.</param>
+    /// <returns><see langword="true"/> if the quoted-pair is valid; otherwise <see langword="false"/>.</returns>
+    private static bool IsQuotedPair(ReadOnlySpan<byte> value, int index) =>
+        index + 1 < value.Length
+        && value[index + 1] is (byte)'\t' or (>= (byte)' ' and <= (byte)'~');
+
+    /// <summary>
+    /// Determines whether a single address header contains only the specified mailbox address.
+    /// </summary>
+    /// <param name="addresses">The parsed header addresses.</param>
+    /// <param name="headerCount">The number of header occurrences.</param>
+    /// <param name="address">The expected mailbox address.</param>
+    /// <returns><see langword="true"/> if the header contains only the expected mailbox; otherwise <see langword="false"/>.</returns>
+    private static bool IsSingleMailboxHeader(InternetAddressList addresses, int headerCount, string address) =>
+        headerCount == 1
+        && addresses is [MailboxAddress mailbox]
+        && AddressComparer.Equals(mailbox.Address, address);
+
+    /// <summary>
+    /// Determines whether a raw header value consists only of valid folding whitespace and, optionally, comments.
     /// </summary>
     /// <param name="value">The raw header value, including its final line ending.</param>
-    /// <returns><see langword="true"/> if the value contains only valid comments and folding whitespace; otherwise <see langword="false"/>.</returns>
-    private static bool IsCommentOrWhitespaceOnly(ReadOnlySpan<byte> value)
+    /// <param name="allowComments">Whether comments are permitted.</param>
+    /// <returns><see langword="true"/> if the value contains only permitted comments and folding whitespace; otherwise <see langword="false"/>.</returns>
+    private static bool IsValidHeaderWhitespace(ReadOnlySpan<byte> value, bool allowComments)
     {
         if (value.EndsWith("\r\n"u8))
         {
@@ -138,8 +167,13 @@ internal static class MimeMessageExtensions
                     index++;
                     break;
 
-                // Open a new or nested comment.
+                // Open a new or nested comment when permitted.
                 case (byte)'(':
+                    if (!allowComments)
+                    {
+                        return false;
+                    }
+
                     depth++;
                     break;
 
@@ -183,46 +217,6 @@ internal static class MimeMessageExtensions
     }
 
     /// <summary>
-    /// Determines whether the specified position begins a valid folding whitespace sequence.
-    /// </summary>
-    /// <param name="value">The raw header value.</param>
-    /// <param name="index">The position of the carriage return.</param>
-    /// <returns><see langword="true"/> if the folding whitespace sequence is valid; otherwise <see langword="false"/>.</returns>
-    private static bool IsFoldingWhitespace(ReadOnlySpan<byte> value, int index) =>
-        index + 2 < value.Length
-        && value[index + 1] == (byte)'\n'
-        && value[index + 2] is (byte)' ' or (byte)'\t';
-
-    /// <summary>
-    /// Determines whether a backslash precedes a valid escaped character.
-    /// </summary>
-    /// <param name="value">The raw header value.</param>
-    /// <param name="index">The position of the backslash.</param>
-    /// <returns><see langword="true"/> if the quoted-pair is valid; otherwise <see langword="false"/>.</returns>
-    private static bool IsQuotedPair(ReadOnlySpan<byte> value, int index) =>
-        index + 1 < value.Length
-        && value[index + 1] is (byte)'\t' or (>= (byte)' ' and <= (byte)'~');
-
-    /// <summary>
-    /// Determines whether a single address header contains only the specified mailbox address.
-    /// </summary>
-    /// <param name="addresses">The parsed header addresses.</param>
-    /// <param name="headerCount">The number of header occurrences.</param>
-    /// <param name="address">The expected mailbox address.</param>
-    /// <returns><see langword="true"/> if the header contains only the expected mailbox; otherwise <see langword="false"/>.</returns>
-    private static bool IsSingleMailboxHeader(InternetAddressList addresses, int headerCount, string address) =>
-        headerCount == 1
-        && addresses is [MailboxAddress mailbox]
-        && AddressComparer.Equals(mailbox.Address, address);
-
-    /// <summary>
-    /// Determines whether a raw header value contains only whitespace.
-    /// </summary>
-    /// <param name="value">The raw header value.</param>
-    /// <returns><see langword="true"/> if the value contains only whitespace; otherwise <see langword="false"/>.</returns>
-    private static bool IsWhitespaceOnly(ReadOnlySpan<byte> value) => !value.ContainsAnyExcept(WhitespaceBytes);
-
-    /// <summary>
     /// Reads every occurrence of an address header, preserving the parsed mailbox display names.
     /// </summary>
     /// <param name="headers">The top-level headers.</param>
@@ -243,8 +237,8 @@ internal static class MimeMessageExtensions
 
             headerCount++;
 
-            // Ignore empty address headers.
-            if (IsWhitespaceOnly(header.RawValue))
+            // Ignore empty address headers and comment-only Bcc headers.
+            if (IsValidHeaderWhitespace(header.RawValue, allowComments: id == HeaderId.Bcc))
             {
                 continue;
             }
@@ -254,12 +248,6 @@ internal static class MimeMessageExtensions
             {
                 addresses.AddRange(result);
 
-                continue;
-            }
-
-            // Permit a Bcc header containing only comments and whitespace.
-            if (id == HeaderId.Bcc && IsCommentOrWhitespaceOnly(header.RawValue))
-            {
                 continue;
             }
 
