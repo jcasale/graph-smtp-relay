@@ -166,7 +166,7 @@ internal sealed class RawMimeMessage
                 return;
             }
 
-            if (line.IndexOfAny((byte)'\r', (byte)'\n', (byte)0) >= 0)
+            if (line.ContainsAny((byte)'\r', (byte)'\n', (byte)0))
             {
                 throw new FormatException("The message contains invalid header line framing.");
             }
@@ -187,12 +187,9 @@ internal sealed class RawMimeMessage
                 throw new FormatException("The message contains an invalid header field.");
             }
 
-            foreach (var value in line[..colon])
+            if (line[..colon].ContainsAnyExceptInRange((byte)33, (byte)126))
             {
-                if (value is < 33 or > 126)
-                {
-                    throw new FormatException("The message contains an invalid header field name.");
-                }
+                throw new FormatException("The message contains an invalid header field name.");
             }
 
             seenField = true;
