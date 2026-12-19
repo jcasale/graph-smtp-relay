@@ -87,10 +87,12 @@ public sealed class RawMimeMessageTests
     /// <returns>A task representing the asynchronous test.</returns>
     [TestMethod]
     [DataRow("")]
-    [DataRow("From: old@example.com")]
+    [DataRow("Bad Field: value")]
+    [DataRow("From: old@example.com\n")]
     [DataRow("From: old@example.com\n\nbody\r\n\r\ncontent")]
+    [DataRow("From: old@example.com\r")]
+    [DataRow("From: old@example.com\r\nInvalid header")]
     [DataRow("\tOrphaned continuation\r\n\r\nbody")]
-    [DataRow("Bad Field: value\r\n\r\nbody")]
     public async Task GivenInvalidHeaderFraming_WhenLoaded_ThenFormatExceptionIsThrown(string data)
     {
         var buffer = new ReadOnlySequence<byte>(Encoding.ASCII.GetBytes(data));
@@ -145,6 +147,24 @@ public sealed class RawMimeMessageTests
         await source.CancelAsync();
 
         await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => RawMimeMessage.LoadAsync(ReadOnlySequence<byte>.Empty, source.Token));
+    }
+
+    /// <summary>
+    /// Verifies that a header-only message is accepted with or without an explicit header/body separator.
+    /// </summary>
+    /// <param name="data">The SMTP DATA callback content.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [TestMethod]
+    [DataRow("From: old@example.com")]
+    [DataRow("From: old@example.com\r\n")]
+    public async Task GivenHeaderOnlyMessage_WhenLoaded_ThenHeadersAreParsed(string data)
+    {
+        var buffer = new ReadOnlySequence<byte>(Encoding.ASCII.GetBytes(data));
+
+        var message = await RawMimeMessage.LoadAsync(buffer, TestContext.CancellationToken);
+
+        Assert.HasCount(1, message.Headers);
+        Assert.AreEqual("old@example.com", message.Headers[HeaderId.From], StringComparer.Ordinal);
     }
 
     /// <summary>

@@ -100,7 +100,7 @@ internal sealed class RawMimeMessage
     }
 
     /// <summary>
-    /// Locates the MIME header/body boundary, including the special case of an empty DATA body.
+    /// Separates the headers from the body and normalizes header-only messages to an empty body.
     /// </summary>
     /// <param name="buffer">The received SMTP DATA buffer.</param>
     /// <returns>The complete header section, original body slice and body CRLF restoration flag.</returns>
@@ -115,24 +115,21 @@ internal sealed class RawMimeMessage
             return (headerBytes, buffer.Slice(reader.Position), true);
         }
 
-        // SmtpServer consumes the final CRLF even if it is the blank header/body separator.
+        // A field needs at least a name and a colon before the final CRLF.
         if (buffer.Length < 2)
         {
-            throw new FormatException("The message has no header/body separator.");
+            throw new FormatException("The message has no valid header fields.");
         }
 
+        // SmtpServer consumed either the blank separator or the final header's line ending.
         Span<byte> tail = stackalloc byte[2];
         buffer.Slice(buffer.Length - 2).CopyTo(tail);
-        if (!tail.SequenceEqual("\r\n"u8))
-        {
-            throw new FormatException("The message has no header/body separator.");
-        }
 
-        var restored = new byte[checked((int)buffer.Length + 2)];
+        // RFC 5322 permits the separator to be omitted when there is no body.
+        var suffix = tail.SequenceEqual("\r\n"u8) ? "\r\n"u8 : "\r\n\r\n"u8;
+        var restored = new byte[checked((int)buffer.Length + suffix.Length)];
         buffer.CopyTo(restored);
-
-        restored[^2] = (byte)'\r';
-        restored[^1] = (byte)'\n';
+        suffix.CopyTo(restored.AsSpan((int)buffer.Length));
 
         ValidateHeaders(restored);
 
