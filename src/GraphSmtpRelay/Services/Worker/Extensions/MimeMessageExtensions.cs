@@ -29,11 +29,13 @@ internal static class MimeMessageExtensions
         /// Reconciles the message headers with the SMTP envelope.
         /// </summary>
         /// <param name="transaction">The SMTP transaction that holds the envelope.</param>
-        internal void ReconcileWithEnvelope(IMessageTransaction transaction)
+        /// <returns>The message identifier without angle brackets.</returns>
+        /// <exception cref="FormatException">The message contains unsupported or ambiguous routing headers.</exception>
+        internal string ReconcileWithEnvelope(IMessageTransaction transaction)
         {
             ArgumentNullException.ThrowIfNull(message);
 
-            message.Headers.ReconcileWithEnvelope(transaction);
+            return message.Headers.ReconcileWithEnvelope(transaction);
         }
     }
 
