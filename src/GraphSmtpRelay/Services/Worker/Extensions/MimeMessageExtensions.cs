@@ -11,6 +11,9 @@ using SmtpServer.Mail;
 /// </summary>
 internal static class MimeMessageExtensions
 {
+    // The comparer used to evaluate email address equality.
+    private static readonly StringComparer AddressComparer = StringComparer.OrdinalIgnoreCase;
+
     /// <summary>
     /// Provides extension members for a <see cref="MimeMessage"/>.
     /// </summary>
@@ -59,15 +62,6 @@ internal static class MimeMessageExtensions
             return GetOrCreateMessageId(headers, envelopeSender);
         }
     }
-
-    /// <summary>
-    /// Compares addresses using the relay's existing Exchange Online address comparison policy.
-    /// </summary>
-    /// <param name="left">The first address.</param>
-    /// <param name="right">The second address.</param>
-    /// <returns>Whether the addresses match.</returns>
-    private static bool AddressEquals(string? left, string? right) =>
-        string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Gets the existing message identifier or generates and assigns a new one if the existing identifier is missing or invalid.
@@ -244,15 +238,15 @@ internal static class MimeMessageExtensions
     private static void ReconcileSender(HeaderList headers, string envelopeSender)
     {
         var from = ReadAddresses(headers, HeaderId.From, out var fromCount);
-        if (fromCount != 1 || from is not [MailboxAddress mailbox] || !AddressEquals(mailbox.Address, envelopeSender))
+        if (fromCount != 1 || from is not [MailboxAddress mailbox] || !AddressComparer.Equals(mailbox.Address, envelopeSender))
         {
-            var match = from.Mailboxes.FirstOrDefault(candidate => AddressEquals(candidate.Address, envelopeSender));
+            var match = from.Mailboxes.FirstOrDefault(candidate => AddressComparer.Equals(candidate.Address, envelopeSender));
             var replacement = match ?? new MailboxAddress(string.Empty, envelopeSender);
             headers.Replace(new(HeaderId.From, replacement.ToString()));
         }
 
         var sender = ReadAddresses(headers, HeaderId.Sender, out var senderCount);
-        if (senderCount != 0 && (senderCount != 1 || sender is not [MailboxAddress senderMailbox] || !AddressEquals(senderMailbox.Address, envelopeSender)))
+        if (senderCount != 0 && (senderCount != 1 || sender is not [MailboxAddress senderMailbox] || !AddressComparer.Equals(senderMailbox.Address, envelopeSender)))
         {
             headers.RemoveAll(HeaderId.Sender);
         }
@@ -266,7 +260,7 @@ internal static class MimeMessageExtensions
     private static void ReconcileRecipients(HeaderList headers, IEnumerable<IMailbox> envelopeRecipients)
     {
         var envelope = new List<string>();
-        var envelopeSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var envelopeSet = new HashSet<string>(AddressComparer);
         foreach (var mailbox in envelopeRecipients)
         {
             var address = mailbox.AsAddress();
@@ -276,7 +270,7 @@ internal static class MimeMessageExtensions
             }
         }
 
-        var retained = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var retained = new HashSet<string>(AddressComparer);
 
         RetainEnvelopeRecipients(headers, HeaderId.To, envelopeSet, retained, []);
         RetainEnvelopeRecipients(headers, HeaderId.Cc, envelopeSet, retained, []);
