@@ -188,6 +188,18 @@ internal static class MimeMessageExtensions
         && value[index + 1] is (byte)'\t' or (>= (byte)' ' and <= (byte)'~');
 
     /// <summary>
+    /// Determines whether a single address header contains only the specified mailbox address.
+    /// </summary>
+    /// <param name="addresses">The parsed header addresses.</param>
+    /// <param name="headerCount">The number of header occurrences.</param>
+    /// <param name="address">The expected mailbox address.</param>
+    /// <returns><see langword="true"/> if the header contains only the expected mailbox; otherwise <see langword="false"/>.</returns>
+    private static bool IsSingleMailboxHeader(InternetAddressList addresses, int headerCount, string address) =>
+        headerCount == 1
+        && addresses is [MailboxAddress mailbox]
+        && AddressComparer.Equals(mailbox.Address, address);
+
+    /// <summary>
     /// Reads every occurrence of an address header, preserving the parsed mailbox display names.
     /// </summary>
     /// <param name="headers">The top-level headers.</param>
@@ -238,7 +250,7 @@ internal static class MimeMessageExtensions
     private static void ReconcileSender(HeaderList headers, string envelopeSender)
     {
         var from = ReadAddresses(headers, HeaderId.From, out var fromCount);
-        if (fromCount != 1 || from is not [MailboxAddress mailbox] || !AddressComparer.Equals(mailbox.Address, envelopeSender))
+        if (!IsSingleMailboxHeader(from, fromCount, envelopeSender))
         {
             var match = from.Mailboxes.FirstOrDefault(candidate => AddressComparer.Equals(candidate.Address, envelopeSender));
             var replacement = match ?? new MailboxAddress(string.Empty, envelopeSender);
@@ -246,7 +258,7 @@ internal static class MimeMessageExtensions
         }
 
         var sender = ReadAddresses(headers, HeaderId.Sender, out var senderCount);
-        if (senderCount != 0 && (senderCount != 1 || sender is not [MailboxAddress senderMailbox] || !AddressComparer.Equals(senderMailbox.Address, envelopeSender)))
+        if (senderCount != 0 && !IsSingleMailboxHeader(sender, senderCount, envelopeSender))
         {
             headers.RemoveAll(HeaderId.Sender);
         }
