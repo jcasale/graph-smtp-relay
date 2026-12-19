@@ -31,9 +31,9 @@ public sealed class RawMimeMessageTests
         + "\r\n";
 
     /// <summary>
-    /// Gets or sets the test context used to observe test cancellation.
+    /// Gets the test context used to observe test cancellation.
     /// </summary>
-    public TestContext TestContext { get; set; } = null!;
+    public required TestContext TestContext { get; init; }
 
     /// <summary>
     /// Tests body preservation, including empty bodies, final CRLF restoration, multipart boundaries and opaque bytes.
@@ -62,7 +62,7 @@ public sealed class RawMimeMessageTests
         {
             var message = await RawMimeMessage.LoadAsync(CreateSequence(wireBuffer, segmentSize), cancellationToken);
             var messageId = message.Headers.ReconcileWithEnvelope(transaction);
-            using var encoded = await message.EncodeAsync(cancellationToken);
+            await using var encoded = await message.EncodeAsync(cancellationToken);
             var relayed = Convert.FromBase64String(Encoding.ASCII.GetString(encoded.ToArray()));
             var separator = relayed.AsSpan().IndexOf("\r\n\r\n"u8);
 
@@ -191,10 +191,7 @@ public sealed class RawMimeMessageTests
         /// Initializes a new instance of the <see cref="Segment"/> class.
         /// </summary>
         /// <param name="memory">The memory held by the segment.</param>
-        public Segment(ReadOnlyMemory<byte> memory)
-        {
-            Memory = memory;
-        }
+        public Segment(ReadOnlyMemory<byte> memory) => Memory = memory;
 
         /// <summary>
         /// Appends a segment and sets its running index.
