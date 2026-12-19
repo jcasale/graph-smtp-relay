@@ -76,19 +76,28 @@ internal static class MimeMessageExtensions
     /// <returns>The message identifier without the enclosing angle brackets.</returns>
     private static string GetOrCreateMessageId(HeaderList headers, string envelopeSender)
     {
-        var existing = headers.Where(header => header.Id == HeaderId.MessageId).ToArray();
-        if (existing.Length == 1)
+        var existing = headers
+            .Where(value => value.Id == HeaderId.MessageId)
+            .ToArray();
+
+        // Preserve an existing message identifier when exactly one is present.
+        if (existing is [var header])
         {
-            var value = existing[0].RawValue;
+            var value = header.RawValue;
             var messageId = MimeUtils.ParseMessageId(value, 0, value.Length);
+
             if (!string.IsNullOrWhiteSpace(messageId))
             {
                 return messageId;
             }
         }
 
-        var domain = envelopeSender[(envelopeSender.LastIndexOf('@', StringComparison.Ordinal) + 1)..];
-        var generated = MimeUtils.GenerateMessageId(domain);
+        // Generate a message identifier using the envelope sender's domain if available, otherwise the local machine's domain.
+        var separatorIndex = envelopeSender.LastIndexOf('@', StringComparison.Ordinal);
+        var generated = separatorIndex > 0 && separatorIndex < envelopeSender.Length - 1
+            ? MimeUtils.GenerateMessageId(envelopeSender[(separatorIndex + 1)..])
+            : MimeUtils.GenerateMessageId();
+
         headers.Replace(new(HeaderId.MessageId, $"<{generated}>"));
 
         return generated;
