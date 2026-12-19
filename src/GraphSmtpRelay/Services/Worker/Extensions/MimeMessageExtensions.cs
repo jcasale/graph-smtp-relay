@@ -216,6 +216,7 @@ internal static class MimeMessageExtensions
     /// </summary>
     /// <param name="headers">The top-level headers.</param>
     /// <param name="id">The address header identifier.</param>
+    /// <exception cref="FormatException">The address header contains invalid addresses.</exception>
     /// <returns>A tuple containing the address list and the header count.</returns>
     private static (InternetAddressList Addresses, int HeaderCount) ReadAddresses(HeaderList headers, HeaderId id)
     {
@@ -258,25 +259,67 @@ internal static class MimeMessageExtensions
     }
 
     /// <summary>
-    /// Rewrites sender headers to represent only the envelope sender.
+    /// Reconciles a recipient header with the SMTP envelope.
     /// </summary>
-    /// <param name="headers">The headers to reconcile.</param>
-    /// <param name="envelopeSender">The SMTP envelope sender.</param>
-    private static void ReconcileSender(HeaderList headers, string envelopeSender)
+    /// <param name="headers">The top-level MIME headers to reconcile.</param>
+    /// <param name="headerId">The identifier of the recipient header to reconcile.</param>
+    /// <param name="authorizedRecipients">The set of recipients authorized by the SMTP envelope.</param>
+    /// <param name="retainedRecipients">The set of recipients already retained, updated with each newly retained recipient.</param>
+    /// <param name="additionalRecipients">The envelope recipients to add if not already retained.</param>
+    /// <exception cref="FormatException">The recipient header contains invalid addresses.</exception>
+    /// <remarks>
+    /// <para>
+    /// Removes unauthorized and duplicate recipients, flattens address groups, and adds any specified envelope recipients not already retained.
+    /// </para>
+    /// <para>
+    /// Preserves existing mailbox display names and retains the original header, including its raw formatting, when no changes are required.
+    /// </para>
+    /// </remarks>
+    private static void ReconcileRecipientHeader(
+        HeaderList headers,
+        HeaderId headerId,
+        HashSet<string> authorizedRecipients,
+        HashSet<string> retainedRecipients,
+        IEnumerable<string> additionalRecipients)
     {
-        var (from, fromCount) = ReadAddresses(headers, HeaderId.From);
-        if (!IsSingleMailboxHeader(from, fromCount, envelopeSender))
+        var (originalAddresses, headerCount) = ReadAddresses(headers, headerId);
+        var reconciledAddresses = new InternetAddressList();
+
+        // Retain authorized recipients that have not already been represented.
+        foreach (var mailbox in originalAddresses.Mailboxes)
         {
-            var match = from.Mailboxes.FirstOrDefault(candidate => AddressComparer.Equals(candidate.Address, envelopeSender));
-            var replacement = match ?? new MailboxAddress(string.Empty, envelopeSender);
-            headers.Replace(new(HeaderId.From, replacement.ToString()));
+            if (authorizedRecipients.Contains(mailbox.Address)
+                && retainedRecipients.Add(mailbox.Address))
+            {
+                reconciledAddresses.Add(mailbox);
+            }
         }
 
-        var (sender, senderCount) = ReadAddresses(headers, HeaderId.Sender);
-        if (senderCount != 0 && !IsSingleMailboxHeader(sender, senderCount, envelopeSender))
+        // Include additional envelope recipients not represented by other headers.
+        foreach (var address in additionalRecipients)
         {
-            headers.RemoveAll(HeaderId.Sender);
+            if (retainedRecipients.Add(address))
+            {
+                reconciledAddresses.Add(new MailboxAddress(string.Empty, address));
+            }
         }
+
+        // Preserve the original header and its raw formatting when unchanged.
+        if (headerCount <= 1
+            && originalAddresses.SequenceEqual(reconciledAddresses, ReferenceEqualityComparer.Instance))
+        {
+            return;
+        }
+
+        // Remove the header if no recipients remain.
+        if (reconciledAddresses.Count == 0)
+        {
+            headers.RemoveAll(headerId);
+
+            return;
+        }
+
+        headers.Replace(new(headerId, reconciledAddresses.ToString()));
     }
 
     /// <summary>
@@ -299,53 +342,32 @@ internal static class MimeMessageExtensions
 
         var retained = new HashSet<string>(AddressComparer);
 
-        RetainEnvelopeRecipients(headers, HeaderId.To, envelopeSet, retained, []);
-        RetainEnvelopeRecipients(headers, HeaderId.Cc, envelopeSet, retained, []);
-        RetainEnvelopeRecipients(headers, HeaderId.Bcc, envelopeSet, retained, envelope);
+        // Preserve recipient precedence in To, Cc and Bcc order.
+        // Add envelope recipients not represented by the original headers to Bcc.
+        ReconcileRecipientHeader(headers, HeaderId.To, envelopeSet, retained, []);
+        ReconcileRecipientHeader(headers, HeaderId.Cc, envelopeSet, retained, []);
+        ReconcileRecipientHeader(headers, HeaderId.Bcc, envelopeSet, retained, envelope);
     }
 
     /// <summary>
-    /// Keeps only authorized recipients, flattens groups, drops duplicates and optionally adds missing envelope recipients.
+    /// Rewrites sender headers to represent only the envelope sender.
     /// </summary>
     /// <param name="headers">The headers to reconcile.</param>
-    /// <param name="id">The recipient header identifier.</param>
-    /// <param name="envelope">The authorized envelope recipients.</param>
-    /// <param name="retained">The recipients already retained.</param>
-    /// <param name="addMissing">The addresses to add if not already retained; used only for Bcc.</param>
-    private static void RetainEnvelopeRecipients(HeaderList headers, HeaderId id, HashSet<string> envelope, HashSet<string> retained, IEnumerable<string> addMissing)
+    /// <param name="envelopeSender">The SMTP envelope sender.</param>
+    private static void ReconcileSender(HeaderList headers, string envelopeSender)
     {
-        var (original, count) = ReadAddresses(headers, id);
-        var mailboxes = new InternetAddressList();
-
-        foreach (var mailbox in original.Mailboxes)
+        var (fromAddresses, fromHeaderCount) = ReadAddresses(headers, HeaderId.From);
+        if (!IsSingleMailboxHeader(fromAddresses, fromHeaderCount, envelopeSender))
         {
-            if (envelope.Contains(mailbox.Address) && retained.Add(mailbox.Address))
-            {
-                mailboxes.Add(mailbox);
-            }
+            var match = fromAddresses.Mailboxes.FirstOrDefault(candidate => AddressComparer.Equals(candidate.Address, envelopeSender));
+            var replacement = match ?? new MailboxAddress(string.Empty, envelopeSender);
+            headers.Replace(new(HeaderId.From, replacement.ToString()));
         }
 
-        foreach (var address in addMissing)
+        var (senderAddresses, senderHeaderCount) = ReadAddresses(headers, HeaderId.Sender);
+        if (senderHeaderCount != 0 && !IsSingleMailboxHeader(senderAddresses, senderHeaderCount, envelopeSender))
         {
-            if (retained.Add(address))
-            {
-                mailboxes.Add(new MailboxAddress(string.Empty, address));
-            }
-        }
-
-        // Retain the original header object, including its raw folding, when no rewrite is needed.
-        if (count <= 1 && original.SequenceEqual(mailboxes, ReferenceEqualityComparer.Instance))
-        {
-            return;
-        }
-
-        if (mailboxes.Count == 0)
-        {
-            headers.RemoveAll(id);
-        }
-        else
-        {
-            headers.Replace(new(id, mailboxes.ToString()));
+            headers.RemoveAll(HeaderId.Sender);
         }
     }
 }
