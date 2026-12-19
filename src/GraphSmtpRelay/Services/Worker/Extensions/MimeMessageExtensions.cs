@@ -1,5 +1,7 @@
 namespace GraphSmtpRelay.Services.Worker.Extensions;
 
+using System.Buffers;
+
 using MimeKit;
 using MimeKit.Utils;
 
@@ -13,6 +15,9 @@ internal static class MimeMessageExtensions
 {
     // The comparer used to evaluate email address equality.
     private static readonly StringComparer AddressComparer = StringComparer.OrdinalIgnoreCase;
+
+    // The byte values recognized as header whitespace.
+    private static readonly SearchValues<byte> WhitespaceBytes = SearchValues.Create(" \t\r\n"u8);
 
     /// <summary>
     /// Provides extension members for a <see cref="MimeMessage"/>.
@@ -200,16 +205,22 @@ internal static class MimeMessageExtensions
         && AddressComparer.Equals(mailbox.Address, address);
 
     /// <summary>
+    /// Determines whether a raw header value contains only whitespace.
+    /// </summary>
+    /// <param name="value">The raw header value.</param>
+    /// <returns><see langword="true"/> if the value contains only whitespace; otherwise <see langword="false"/>.</returns>
+    private static bool IsWhitespaceOnly(ReadOnlySpan<byte> value) => !value.ContainsAnyExcept(WhitespaceBytes);
+
+    /// <summary>
     /// Reads every occurrence of an address header, preserving the parsed mailbox display names.
     /// </summary>
     /// <param name="headers">The top-level headers.</param>
     /// <param name="id">The address header identifier.</param>
-    /// <param name="count">The number of header occurrences.</param>
-    /// <returns>The combined address list.</returns>
-    private static InternetAddressList ReadAddresses(HeaderList headers, HeaderId id, out int count)
+    /// <returns>A tuple containing the address list and the header count.</returns>
+    private static (InternetAddressList Addresses, int HeaderCount) ReadAddresses(HeaderList headers, HeaderId id)
     {
-        var result = new InternetAddressList();
-        count = 0;
+        var addresses = new InternetAddressList();
+        var headerCount = 0;
 
         foreach (var header in headers)
         {
@@ -218,28 +229,32 @@ internal static class MimeMessageExtensions
                 continue;
             }
 
-            count++;
+            headerCount++;
 
-            // Empty address headers are valid for Bcc and harmless for the reconciliation step.
-            if (header.RawValue.All(value => value is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n'))
+            // Ignore empty address headers.
+            if (IsWhitespaceOnly(header.RawValue))
             {
                 continue;
             }
 
-            if (!InternetAddressList.TryParse(header.RawValue, out var addresses))
+            // Preserve the parsed addresses, including mailbox display names.
+            if (InternetAddressList.TryParse(header.RawValue, out var result))
             {
-                if (id == HeaderId.Bcc && IsCommentOrWhitespaceOnly(header.RawValue))
-                {
-                    continue;
-                }
+                addresses.AddRange(result);
 
-                throw new FormatException($"The {header.Field} header contains invalid addresses.");
+                continue;
             }
 
-            result.AddRange(addresses);
+            // Permit a Bcc header containing only comments and whitespace.
+            if (id == HeaderId.Bcc && IsCommentOrWhitespaceOnly(header.RawValue))
+            {
+                continue;
+            }
+
+            throw new FormatException($"The {header.Field} header contains invalid addresses.");
         }
 
-        return result;
+        return (addresses, headerCount);
     }
 
     /// <summary>
@@ -249,7 +264,7 @@ internal static class MimeMessageExtensions
     /// <param name="envelopeSender">The SMTP envelope sender.</param>
     private static void ReconcileSender(HeaderList headers, string envelopeSender)
     {
-        var from = ReadAddresses(headers, HeaderId.From, out var fromCount);
+        var (from, fromCount) = ReadAddresses(headers, HeaderId.From);
         if (!IsSingleMailboxHeader(from, fromCount, envelopeSender))
         {
             var match = from.Mailboxes.FirstOrDefault(candidate => AddressComparer.Equals(candidate.Address, envelopeSender));
@@ -257,7 +272,7 @@ internal static class MimeMessageExtensions
             headers.Replace(new(HeaderId.From, replacement.ToString()));
         }
 
-        var sender = ReadAddresses(headers, HeaderId.Sender, out var senderCount);
+        var (sender, senderCount) = ReadAddresses(headers, HeaderId.Sender);
         if (senderCount != 0 && !IsSingleMailboxHeader(sender, senderCount, envelopeSender))
         {
             headers.RemoveAll(HeaderId.Sender);
@@ -299,7 +314,7 @@ internal static class MimeMessageExtensions
     /// <param name="addMissing">The addresses to add if not already retained; used only for Bcc.</param>
     private static void RetainEnvelopeRecipients(HeaderList headers, HeaderId id, HashSet<string> envelope, HashSet<string> retained, IEnumerable<string> addMissing)
     {
-        var original = ReadAddresses(headers, id, out var count);
+        var (original, count) = ReadAddresses(headers, id);
         var mailboxes = new InternetAddressList();
 
         foreach (var mailbox in original.Mailboxes)
