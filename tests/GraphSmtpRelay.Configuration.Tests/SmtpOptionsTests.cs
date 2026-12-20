@@ -129,7 +129,7 @@ public sealed class SmtpOptionsTests
         const int expectedNetworkBufferSize = 128;
         var expectedCommandWaitTimeout = TimeSpan.FromMinutes(5);
         const SslProtocols expectedSupportedSslProtocols = SslProtocols.None;
-        var expectedSessionTimeout = TimeSpan.FromMinutes(2);
+        var expectedSessionTimeout = TimeSpan.FromMinutes(30);
         using var provider = CreateServiceProvider(CreateMinimalSettings());
         var options = provider.GetRequiredService<IOptions<SmtpOptions>>();
 

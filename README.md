@@ -171,7 +171,7 @@ These defaults apply in the `Production` environment.
         "CertificatePasswordPath": null,
         "CertificatePath": null,
         "IsSecure": false,
-        "SessionTimeout": "00:02:00",
+        "SessionTimeout": "00:30:00",
         "SupportedSslProtocols": "None"
       }
     ]
@@ -205,7 +205,7 @@ These defaults apply in the `Production` environment.
 | `AzureMonitor:Enabled` | Export logs, traces, and metrics to Azure Monitor. |
 | `AzureMonitor:ConnectionString` | Application Insights connection string. |
 | `Graph:Scopes` | Scopes used to acquire access tokens for Microsoft Graph. An empty list uses `https://graph.microsoft.com/.default`. |
-| `Smtp:CommandWaitTimeout` | Maximum time to wait for a client command before closing the session. Minimum of one second. |
+| `Smtp:CommandWaitTimeout` | Maximum time to wait for a client command before closing the session. Minimum of one second. `SessionTimeout` still applies and can end the session sooner. |
 | `Smtp:MaxRetryCount` | Maximum number of retries for a failed client command. Minimum of 1. |
 | `Smtp:NetworkBufferSize` | Network buffer size in bytes. Minimum of 1. |
 | `Smtp:ServerName` | Server name advertised to SMTP clients. Required. |
@@ -217,7 +217,7 @@ These defaults apply in the `Production` environment.
 | `Smtp:Endpoints:N:CertificatePassword` | Password for the PKCS#12 file specified by `CertificatePath`. Specify either this option or `CertificatePasswordPath` for a password-protected file. |
 | `Smtp:Endpoints:N:CertificatePasswordPath` | Path to a file containing the password for the PKCS#12 file. The relay trims trailing line breaks from the password. |
 | `Smtp:Endpoints:N:IsSecure` | Enables implicit TLS and requires a certificate. If a certificate is configured and `IsSecure` is `false`, the endpoint offers STARTTLS. |
-| `Smtp:Endpoints:N:SessionTimeout` | Maximum time a session can remain idle before the relay closes it. Minimum of one second. |
+| `Smtp:Endpoints:N:SessionTimeout` | Maximum total duration of a session, regardless of activity. Minimum of one second. |
 | `Smtp:Endpoints:N:SupportedSslProtocols` | Specify `None` to let the operating system select the supported protocols, or explicitly specify protocols such as `Tls12, Tls13`. |
 
 At startup, the relay validates its configuration and loads any configured certificates.
