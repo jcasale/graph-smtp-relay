@@ -61,6 +61,8 @@ internal sealed class RawMimeMessage
     /// <returns>A read-only stream containing the unwrapped ASCII base64 representation.</returns>
     public async Task<MemoryStream> EncodeAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         // Serialize MIME headers with RFC-compliant CRLF line endings, regardless of the host operating system.
         var options = FormatOptions.Default.Clone();
         options.NewLineFormat = NewLineFormat.Dos;
@@ -68,17 +70,37 @@ internal sealed class RawMimeMessage
         using var headerStream = new MemoryStream();
         await Headers.WriteToAsync(options, headerStream, cancellationToken);
 
-        // HeaderList writes the blank separator itself when loaded with a complete header section.
         var headerLength = checked((int)headerStream.Length);
-        var length = checked((int)(headerLength + _body.Length + (_restoreBodyTerminator ? 2L : 0L)));
-        var encoded = GC.AllocateUninitializedArray<byte>(Base64.GetMaxEncodedToUtf8Length(length));
-        var written = Encode(headerStream.GetBuffer().AsSpan(0, headerLength), _body, _restoreBodyTerminator, encoded, cancellationToken);
+        var bodyLength = checked((int)_body.Length);
+        var length = checked(headerLength + bodyLength + (_restoreBodyTerminator ? 2 : 0));
 
-        return new(encoded, 0, written, false);
+        var buffer = GC.AllocateUninitializedArray<byte>(Base64.GetMaxEncodedToUtf8Length(length));
+
+        // Assemble the original MIME message in the encoding buffer.
+        headerStream.GetBuffer().AsSpan(0, headerLength).CopyTo(buffer);
+        _body.CopyTo(buffer.AsSpan(headerLength, bodyLength));
+
+        // Restore the final body line ending consumed by SMTP DATA framing.
+        if (_restoreBodyTerminator)
+        {
+            "\r\n"u8.CopyTo(buffer.AsSpan(length - 2));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Expand the MIME message into its Base64 representation in place.
+        var status = Base64.EncodeToUtf8InPlace(buffer, length, out var written);
+
+        if (status != OperationStatus.Done || written != buffer.Length)
+        {
+            throw new InvalidOperationException("Unable to encode the MIME message as base64.");
+        }
+
+        return new(buffer, writable: false);
     }
 
     /// <summary>
-    /// Locates the MIME header/body boundary, including the special case of an empty DATA body.
+    /// Separates the headers from the body and normalizes header-only messages to an empty body.
     /// </summary>
     /// <param name="buffer">The received SMTP DATA buffer.</param>
     /// <returns>The complete header section, original body slice and body CRLF restoration flag.</returns>
@@ -93,24 +115,21 @@ internal sealed class RawMimeMessage
             return (headerBytes, buffer.Slice(reader.Position), true);
         }
 
-        // SmtpServer consumes the final CRLF even if it is the blank header/body separator.
+        // A field needs at least a name and a colon before the final CRLF.
         if (buffer.Length < 2)
         {
-            throw new FormatException("The message has no header/body separator.");
+            throw new FormatException("The message has no valid header fields.");
         }
 
+        // SmtpServer consumed either the blank separator or the final header's line ending.
         Span<byte> tail = stackalloc byte[2];
         buffer.Slice(buffer.Length - 2).CopyTo(tail);
-        if (!tail.SequenceEqual("\r\n"u8))
-        {
-            throw new FormatException("The message has no header/body separator.");
-        }
 
-        var restored = new byte[checked((int)buffer.Length + 2)];
+        // RFC 5322 permits the separator to be omitted when there is no body.
+        var suffix = tail.SequenceEqual("\r\n"u8) ? "\r\n"u8 : "\r\n\r\n"u8;
+        var restored = new byte[checked((int)buffer.Length + suffix.Length)];
         buffer.CopyTo(restored);
-
-        restored[^2] = (byte)'\r';
-        restored[^1] = (byte)'\n';
+        suffix.CopyTo(restored.AsSpan((int)buffer.Length));
 
         ValidateHeaders(restored);
 
@@ -144,7 +163,7 @@ internal sealed class RawMimeMessage
                 return;
             }
 
-            if (line.IndexOfAny((byte)'\r', (byte)'\n', (byte)0) >= 0)
+            if (line.ContainsAny((byte)'\r', (byte)'\n', (byte)0))
             {
                 throw new FormatException("The message contains invalid header line framing.");
             }
@@ -165,113 +184,14 @@ internal sealed class RawMimeMessage
                 throw new FormatException("The message contains an invalid header field.");
             }
 
-            foreach (var value in line[..colon])
+            if (line[..colon].ContainsAnyExceptInRange((byte)33, (byte)126))
             {
-                if (value is < 33 or > 126)
-                {
-                    throw new FormatException("The message contains an invalid header field name.");
-                }
+                throw new FormatException("The message contains an invalid header field name.");
             }
 
             seenField = true;
         }
 
         throw new FormatException("The message has no header/body separator.");
-    }
-
-    /// <summary>
-    /// Encodes all message segments without copying the body or allocating an intermediate base64 string.
-    /// </summary>
-    /// <param name="headers">The serialized header section.</param>
-    /// <param name="body">The original body segments.</param>
-    /// <param name="restoreBodyTerminator">Whether to restore the consumed CRLF in the body.</param>
-    /// <param name="destination">The exactly sized base64 destination.</param>
-    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
-    /// <returns>The number of base64 bytes written.</returns>
-    private static int Encode(ReadOnlySpan<byte> headers, ReadOnlySequence<byte> body, bool restoreBodyTerminator, Span<byte> destination, CancellationToken cancellationToken)
-    {
-        Span<byte> remainder = stackalloc byte[3];
-        var pending = 0;
-        var written = 0;
-
-        EncodeSegment(headers, remainder, ref pending, destination, ref written);
-        foreach (var segment in body)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            EncodeSegment(segment.Span, remainder, ref pending, destination, ref written);
-        }
-
-        if (restoreBodyTerminator)
-        {
-            EncodeSegment("\r\n"u8, remainder, ref pending, destination, ref written);
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (pending > 0)
-        {
-            written += EncodeBlock(remainder[..pending], destination[written..]);
-        }
-
-        if (written != destination.Length)
-        {
-            throw new InvalidOperationException("The encoded MIME length does not match its calculated length.");
-        }
-
-        return written;
-    }
-
-    /// <summary>
-    /// Encodes complete triples and carries up to two bytes into the next segment.
-    /// </summary>
-    /// <param name="source">The current source segment.</param>
-    /// <param name="remainder">The carry buffer.</param>
-    /// <param name="pending">The number of pending bytes.</param>
-    /// <param name="destination">The final base64 destination.</param>
-    /// <param name="written">The number of output bytes written so far.</param>
-    private static void EncodeSegment(ReadOnlySpan<byte> source, Span<byte> remainder, ref int pending, Span<byte> destination, ref int written)
-    {
-        if (pending > 0)
-        {
-            var take = Math.Min(3 - pending, source.Length);
-            source[..take].CopyTo(remainder[pending..]);
-            pending += take;
-            source = source[take..];
-
-            if (pending != 3)
-            {
-                return;
-            }
-
-            written += EncodeBlock(remainder, destination[written..]);
-            pending = 0;
-        }
-
-        var complete = source.Length - (source.Length % 3);
-        if (complete > 0)
-        {
-            written += EncodeBlock(source[..complete], destination[written..]);
-        }
-
-        source[complete..].CopyTo(remainder);
-        pending = source.Length - complete;
-    }
-
-    /// <summary>
-    /// Encodes a complete block, padding only the final partial block.
-    /// </summary>
-    /// <param name="source">The source bytes.</param>
-    /// <param name="destination">The destination bytes.</param>
-    /// <returns>The number of output bytes.</returns>
-    private static int EncodeBlock(ReadOnlySpan<byte> source, Span<byte> destination)
-    {
-        var status = Base64.EncodeToUtf8(source, destination, out var consumed, out var written);
-        if (status != OperationStatus.Done || consumed != source.Length)
-        {
-            throw new InvalidOperationException("Unable to encode the MIME message as base64.");
-        }
-
-        return written;
     }
 }

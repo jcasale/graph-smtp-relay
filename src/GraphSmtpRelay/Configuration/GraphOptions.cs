@@ -18,5 +18,5 @@ public sealed class GraphOptions
     /// <summary>
     /// Gets a value containing the scopes requested when acquiring tokens for Microsoft Graph.
     /// </summary>
-    public IReadOnlyList<string> Scopes { get; } = [];
+    public IReadOnlyList<string> Scopes { get; init; } = [];
 }

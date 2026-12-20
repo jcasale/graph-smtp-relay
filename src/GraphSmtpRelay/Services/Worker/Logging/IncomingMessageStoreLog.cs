@@ -34,8 +34,19 @@ internal static partial class IncomingMessageStoreLog
     /// <param name="logger">The logger to write to.</param>
     /// <param name="exception">The exception raised while parsing the message.</param>
     /// <param name="sessionId">The session identifier.</param>
-    [LoggerMessage(EventId = EventIds.InvalidMimeMessage, Level = LogLevels.InvalidMimeMessage, Message = "Session {SessionId} sent a message that is not a valid MIME message.")]
-    internal static partial void LogInvalidMimeMessage(ILogger logger, Exception exception, Guid sessionId);
+    /// <param name="sender">The address of the sender.</param>
+    [LoggerMessage(EventId = EventIds.InvalidMimeMessage, Level = LogLevels.InvalidMimeMessage, Message = "Session {SessionId} sent a message from {Sender} that is not a valid MIME message.")]
+    internal static partial void LogInvalidMimeMessage(ILogger logger, Exception exception, Guid sessionId, string sender);
+
+    /// <summary>
+    /// Logs that preparing a message for relay failed with an unexpected exception.
+    /// </summary>
+    /// <param name="logger">The logger to write to.</param>
+    /// <param name="exception">The unexpected exception raised while preparing the message.</param>
+    /// <param name="sessionId">The session identifier.</param>
+    /// <param name="sender">The address of the sender.</param>
+    [LoggerMessage(EventId = EventIds.MessagePreparationFailedUnexpectedly, Level = LogLevels.MessagePreparationFailedUnexpectedly, Message = "Session {SessionId} sent a message from {Sender} that failed unexpectedly during preparation.")]
+    internal static partial void LogMessagePreparationFailedUnexpectedly(ILogger logger, Exception exception, Guid sessionId, string sender);
 
     /// <summary>
     /// Logs that Microsoft Graph accepted a message.
@@ -113,6 +124,11 @@ internal static partial class IncomingMessageStoreLog
         /// The event identifier for <see cref="LogRelayFailedUnexpectedly"/>.
         /// </summary>
         internal const int RelayFailedUnexpectedly = 1106;
+
+        /// <summary>
+        /// The event identifier for <see cref="LogMessagePreparationFailedUnexpectedly"/>.
+        /// </summary>
+        internal const int MessagePreparationFailedUnexpectedly = 1107;
     }
 
     /// <summary>
@@ -154,5 +170,10 @@ internal static partial class IncomingMessageStoreLog
         /// The log level for <see cref="LogRelayFailedUnexpectedly"/>.
         /// </summary>
         internal const LogLevel RelayFailedUnexpectedly = LogLevel.Error;
+
+        /// <summary>
+        /// The log level for <see cref="LogMessagePreparationFailedUnexpectedly"/>.
+        /// </summary>
+        internal const LogLevel MessagePreparationFailedUnexpectedly = LogLevel.Error;
     }
 }

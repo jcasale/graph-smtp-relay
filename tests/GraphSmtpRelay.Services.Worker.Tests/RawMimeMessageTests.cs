@@ -31,9 +31,9 @@ public sealed class RawMimeMessageTests
         + "\r\n";
 
     /// <summary>
-    /// Gets or sets the test context used to observe test cancellation.
+    /// Gets the test context used to observe test cancellation.
     /// </summary>
-    public TestContext TestContext { get; set; } = null!;
+    public required TestContext TestContext { get; init; }
 
     /// <summary>
     /// Tests body preservation, including empty bodies, final CRLF restoration, multipart boundaries and opaque bytes.
@@ -62,7 +62,7 @@ public sealed class RawMimeMessageTests
         {
             var message = await RawMimeMessage.LoadAsync(CreateSequence(wireBuffer, segmentSize), cancellationToken);
             var messageId = message.Headers.ReconcileWithEnvelope(transaction);
-            using var encoded = await message.EncodeAsync(cancellationToken);
+            await using var encoded = await message.EncodeAsync(cancellationToken);
             var relayed = Convert.FromBase64String(Encoding.ASCII.GetString(encoded.ToArray()));
             var separator = relayed.AsSpan().IndexOf("\r\n\r\n"u8);
 
@@ -87,10 +87,12 @@ public sealed class RawMimeMessageTests
     /// <returns>A task representing the asynchronous test.</returns>
     [TestMethod]
     [DataRow("")]
-    [DataRow("From: old@example.com")]
+    [DataRow("Bad Field: value")]
+    [DataRow("From: old@example.com\n")]
     [DataRow("From: old@example.com\n\nbody\r\n\r\ncontent")]
+    [DataRow("From: old@example.com\r")]
+    [DataRow("From: old@example.com\r\nInvalid header")]
     [DataRow("\tOrphaned continuation\r\n\r\nbody")]
-    [DataRow("Bad Field: value\r\n\r\nbody")]
     public async Task GivenInvalidHeaderFraming_WhenLoaded_ThenFormatExceptionIsThrown(string data)
     {
         var buffer = new ReadOnlySequence<byte>(Encoding.ASCII.GetBytes(data));
@@ -148,6 +150,24 @@ public sealed class RawMimeMessageTests
     }
 
     /// <summary>
+    /// Verifies that a header-only message is accepted with or without an explicit header/body separator.
+    /// </summary>
+    /// <param name="data">The SMTP DATA callback content.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [TestMethod]
+    [DataRow("From: old@example.com")]
+    [DataRow("From: old@example.com\r\n")]
+    public async Task GivenHeaderOnlyMessage_WhenLoaded_ThenHeadersAreParsed(string data)
+    {
+        var buffer = new ReadOnlySequence<byte>(Encoding.ASCII.GetBytes(data));
+
+        var message = await RawMimeMessage.LoadAsync(buffer, TestContext.CancellationToken);
+
+        Assert.HasCount(1, message.Headers);
+        Assert.AreEqual("old@example.com", message.Headers[HeaderId.From], StringComparer.Ordinal);
+    }
+
+    /// <summary>
     /// Creates an SMTP transaction with a visible and a blind recipient.
     /// </summary>
     /// <returns>The transaction.</returns>
@@ -191,10 +211,7 @@ public sealed class RawMimeMessageTests
         /// Initializes a new instance of the <see cref="Segment"/> class.
         /// </summary>
         /// <param name="memory">The memory held by the segment.</param>
-        public Segment(ReadOnlyMemory<byte> memory)
-        {
-            Memory = memory;
-        }
+        public Segment(ReadOnlyMemory<byte> memory) => Memory = memory;
 
         /// <summary>
         /// Appends a segment and sets its running index.

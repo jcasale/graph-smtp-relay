@@ -35,20 +35,21 @@ The relay preserves the original MIME body.
 A `451` reply indicates a temporary failure and allows the SMTP client to retry.
 A `5xx` reply indicates a permanent failure.
 
-| Condition | SMTP reply |
-| --- | --- |
-| Graph accepted the message | `250` |
-| Graph authentication failed (HTTP 401) | `451 4.7.0` |
-| Graph throttled the request (HTTP 429) | `451 4.3.2` |
-| Graph server error (HTTP 5xx) or unexpected Graph relay failure | `451 4.3.0` |
-| Connection to Graph failed or timed out | `451 4.4.1` |
-| Sender lacks permission (HTTP 403) | `550 5.7.1` |
-| Sender mailbox not found (HTTP 404) | `550 5.1.8` |
-| Invalid recipient address | `550 5.1.1` |
+| Condition                                                                            | SMTP reply  |
+| ------------------------------------------------------------------------------------ | ----------- |
+| Graph accepted the message                                                           | `250`       |
+| Token acquisition or Graph authentication failed (HTTP 401)                          | `451 4.7.0` |
+| Graph throttled the request (HTTP 429)                                               | `451 4.3.2` |
+| Graph server error (HTTP 5xx) or unexpected relay failure                            | `451 4.3.0` |
+| Connection to Graph failed or timed out                                              | `451 4.4.1` |
+| Sender lacks permission (HTTP 403)                                                   | `550 5.7.1` |
+| Sender mailbox not found (HTTP 404)                                                  | `550 5.1.8` |
+| Invalid recipient address                                                            | `550 5.1.1` |
+| Declared (`SIZE`) or actual message size exceeds 4 MiB                               | `552`       |
 | Graph reports that the message is too large (HTTP 413 or `ErrorMessageSizeExceeded`) | `552 5.3.4` |
-| Null reverse-path (`MAIL FROM:<>`) | `553 5.1.7` |
-| Invalid MIME or a top-level `Resent-*` header | `554 5.6.0` |
-| Other Graph rejection | `554 5.0.0` |
+| Null reverse-path (`MAIL FROM:<>`)                                                   | `553 5.1.7` |
+| Invalid MIME or a top-level `Resent-*` header                                        | `554 5.6.0` |
+| Other Graph rejection                                                                | `554 5.0.0` |
 
 ## Identity and permissions
 
@@ -66,11 +67,11 @@ Use [Exchange Online RBAC for Applications](https://learn.microsoft.com/exchange
 
 The relay identity requires the appropriate Azure RBAC role for each enabled Azure service.
 
-| Service | Role and scope |
-| --- | --- |
-| Azure App Configuration | `App Configuration Data Reader` on the store |
-| Azure Key Vault references | `Key Vault Secrets User` on each referenced vault |
-| Azure Monitor | `Monitoring Metrics Publisher` on the Application Insights resource |
+| Service                    | Role and scope                                                      |
+| -------------------------- | ------------------------------------------------------------------- |
+| Azure App Configuration    | `App Configuration Data Reader` on the store                        |
+| Azure Key Vault references | `Key Vault Secrets User` on each referenced vault                   |
+| Azure Monitor              | `Monitoring Metrics Publisher` on the Application Insights resource |
 
 ## Container deployment
 
@@ -171,7 +172,7 @@ These defaults apply in the `Production` environment.
         "CertificatePasswordPath": null,
         "CertificatePath": null,
         "IsSecure": false,
-        "SessionTimeout": "00:02:00",
+        "SessionTimeout": "00:30:00",
         "SupportedSslProtocols": "None"
       }
     ]
@@ -198,27 +199,27 @@ These defaults apply in the `Production` environment.
 
 ### Settings reference
 
-| Option | Description |
-| --- | --- |
-| `AzureAppConfiguration:Enabled` | Load settings from Azure App Configuration. |
-| `AzureAppConfiguration:Endpoint` | Azure App Configuration store URL, such as `https://<store>.azconfig.io`. |
-| `AzureMonitor:Enabled` | Export logs, traces, and metrics to Azure Monitor. |
-| `AzureMonitor:ConnectionString` | Application Insights connection string. |
-| `Graph:Scopes` | Scopes used to acquire access tokens for Microsoft Graph. An empty list uses `https://graph.microsoft.com/.default`. |
-| `Smtp:CommandWaitTimeout` | Maximum time to wait for a client command before closing the session. Minimum of one second. |
-| `Smtp:MaxRetryCount` | Maximum number of retries for a failed client command. Minimum of 1. |
-| `Smtp:NetworkBufferSize` | Network buffer size in bytes. Minimum of 1. |
-| `Smtp:ServerName` | Server name advertised to SMTP clients. Required. |
-| `Smtp:Endpoints` | SMTP listening endpoints. At least one endpoint is required. |
-| `Smtp:Endpoints:N:Address` | IPv4 or IPv6 address on which to listen. Required. |
-| `Smtp:Endpoints:N:Port` | TCP listening port. Valid values range from 1 to 65535. |
-| `Smtp:Endpoints:N:Certificate` | Base64-encoded, passwordless PKCS#12 data containing a certificate and private key. Specify either `Certificate` or `CertificatePath`. |
-| `Smtp:Endpoints:N:CertificatePath` | Path to a PKCS#12 file containing a certificate and private key. Specify a password if the file requires one. |
-| `Smtp:Endpoints:N:CertificatePassword` | Password for the PKCS#12 file specified by `CertificatePath`. Specify either this option or `CertificatePasswordPath` for a password-protected file. |
-| `Smtp:Endpoints:N:CertificatePasswordPath` | Path to a file containing the password for the PKCS#12 file. The relay trims trailing line breaks from the password. |
-| `Smtp:Endpoints:N:IsSecure` | Enables implicit TLS and requires a certificate. If a certificate is configured and `IsSecure` is `false`, the endpoint offers STARTTLS. |
-| `Smtp:Endpoints:N:SessionTimeout` | Maximum time a session can remain idle before the relay closes it. Minimum of one second. |
-| `Smtp:Endpoints:N:SupportedSslProtocols` | Specify `None` to let the operating system select the supported protocols, or explicitly specify protocols such as `Tls12, Tls13`. |
+| Option                                     | Description                                                                                                                                                 |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AzureAppConfiguration:Enabled`            | Load settings from Azure App Configuration.                                                                                                                 |
+| `AzureAppConfiguration:Endpoint`           | Azure App Configuration store URL, such as `https://<store>.azconfig.io`.                                                                                   |
+| `AzureMonitor:Enabled`                     | Export logs, traces, and metrics to Azure Monitor.                                                                                                          |
+| `AzureMonitor:ConnectionString`            | Application Insights connection string.                                                                                                                     |
+| `Graph:Scopes`                             | Scopes used to acquire access tokens for Microsoft Graph. An empty list uses `https://graph.microsoft.com/.default`.                                        |
+| `Smtp:CommandWaitTimeout`                  | Maximum time to wait for a client command before closing the session. Minimum of one second. `SessionTimeout` still applies and can end the session sooner. |
+| `Smtp:MaxRetryCount`                       | Maximum number of retries for a failed client command. Minimum of 1.                                                                                        |
+| `Smtp:NetworkBufferSize`                   | Network buffer size in bytes. Minimum of 1.                                                                                                                 |
+| `Smtp:ServerName`                          | Server name advertised to SMTP clients. Required.                                                                                                           |
+| `Smtp:Endpoints`                           | SMTP listening endpoints. At least one endpoint is required.                                                                                                |
+| `Smtp:Endpoints:N:Address`                 | IPv4 or IPv6 address on which to listen. Required.                                                                                                          |
+| `Smtp:Endpoints:N:Port`                    | TCP listening port. Valid values range from 1 to 65535.                                                                                                     |
+| `Smtp:Endpoints:N:Certificate`             | Base64-encoded, passwordless PKCS#12 data containing a certificate and private key. Specify either `Certificate` or `CertificatePath`.                      |
+| `Smtp:Endpoints:N:CertificatePath`         | Path to a PKCS#12 file containing a certificate and private key. Specify a password if the file requires one.                                               |
+| `Smtp:Endpoints:N:CertificatePassword`     | Password for the PKCS#12 file specified by `CertificatePath`. Specify either this option or `CertificatePasswordPath` for a password-protected file.        |
+| `Smtp:Endpoints:N:CertificatePasswordPath` | Path to a file containing the password for the PKCS#12 file. The relay trims trailing line breaks from the password.                                        |
+| `Smtp:Endpoints:N:IsSecure`                | Enables implicit TLS and requires a certificate. If a certificate is configured and `IsSecure` is `false`, the endpoint offers STARTTLS.                    |
+| `Smtp:Endpoints:N:SessionTimeout`          | Maximum total duration of a session, regardless of activity. Minimum of one second.                                                                         |
+| `Smtp:Endpoints:N:SupportedSslProtocols`   | Specify `None` to let the operating system select the supported protocols, or explicitly specify protocols such as `Tls12, Tls13`.                          |
 
 At startup, the relay validates its configuration and loads any configured certificates.
 Each certificate must have an associated private key and be within its validity period.

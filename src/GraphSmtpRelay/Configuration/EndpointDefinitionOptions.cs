@@ -64,10 +64,10 @@ public sealed class EndpointDefinitionOptions : IValidatableObject
     public int Port { get; init; }
 
     /// <summary>
-    /// Gets a value containing the time a session may remain idle before it is closed.
+    /// Gets a value containing the maximum duration of a session, regardless of activity.
     /// </summary>
     [Range(typeof(TimeSpan), "00:00:01", "24.20:31:23.6470000", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)]
-    public TimeSpan SessionTimeout { get; init; } = TimeSpan.FromMinutes(2);
+    public TimeSpan SessionTimeout { get; init; } = TimeSpan.FromMinutes(30);
 
     /// <summary>
     /// Gets a value containing the TLS protocols the endpoint supports.

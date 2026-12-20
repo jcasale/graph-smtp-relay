@@ -79,11 +79,17 @@ public sealed class IncomingMessageStore : MessageStore
             messageId = message.Headers.ReconcileWithEnvelope(transaction);
             content = await message.EncodeAsync(cancellationToken);
         }
-        catch (Exception e)
+        catch (FormatException e)
         {
-            LogInvalidMimeMessage(_logger, e, context.SessionId);
+            LogInvalidMimeMessage(_logger, e, context.SessionId, sender);
 
             return SmtpResponses.InvalidMimeMessage;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            LogMessagePreparationFailedUnexpectedly(_logger, e, context.SessionId, sender);
+
+            return SmtpResponses.TemporaryFailure;
         }
 
         try
